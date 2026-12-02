@@ -1,0 +1,22 @@
+# 编译产物
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+
+# IDE 配置
+.vs/
+*.user
+*.suo
+.idea/
+
+# MAUI 移动端产物
+*.apk
+*.aab
+*.ipa
+*.app
+
+# 敏感或本地配置
+appsettings.Development.json
+appsettings.Local.json
