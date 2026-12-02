@@ -172,7 +172,7 @@ public class WebServerService
         <head>
             <meta charset='utf-8'>
             <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-            <title>手机盘库管理系统</title>
+            <title>简易盘库管理系统</title>
             <style>
                 body {{ font-family: Arial, sans-serif; margin: 40px; text-align: center; background-color: #f4f7f6; }}
                 .card {{ background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); max-width: 500px; margin: 0 auto; }}
@@ -187,7 +187,7 @@ public class WebServerService
         </head>
         <body>
             <div class='card'>
-                <h2>📱 安卓盘库工作台</h2>
+                <h2>📱 简易盘库工作台</h2>
                 <div class='status'>{status}</div>
                 
                 <h3>📤 上传盘点清单</h3>
