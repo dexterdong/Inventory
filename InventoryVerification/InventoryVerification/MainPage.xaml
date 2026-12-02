@@ -1,0 +1,108 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="InventoryVerification.MainPage"
+             Title="盘库系统">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="20" Spacing="15">
+
+            <!-- ================= 网络服务面板 ================= -->
+            <VerticalStackLayout x:Name="ServerPanel" Spacing="15">
+                <Label Text="盘库网络服务" FontSize="24" HorizontalOptions="Center" FontAttributes="Bold" TextColor="#333"/>
+                <Label x:Name="IpLabel" Text="正在获取局域网 IP..." FontSize="20" HorizontalOptions="Center" TextColor="#0066cc" FontAttributes="Bold"/>
+
+                <Button x:Name="StartBtn" Text="启动网络服务" Clicked="OnStartClicked" BackgroundColor="#28a745" TextColor="White" HeightRequest="50" CornerRadius="10"/>
+
+                <Label x:Name="StatusLabel" Text="服务未启动" HorizontalOptions="Center" FontSize="16" TextColor="Gray"/>
+
+                <Border Stroke="#4CAF50" StrokeThickness="1" Padding="15" IsVisible="False" x:Name="UploadPanel" StrokeShape="RoundRectangle 5">
+                    <Label x:Name="UploadInfoLabel" Text="" HorizontalOptions="Center" FontSize="16" TextColor="#4CAF50"/>
+                </Border>
+
+                <Button x:Name="EnterScanBtn" Text="⬇️ 进入盘点模式" Clicked="OnEnterScanClicked" 
+                        BackgroundColor="#007bff" TextColor="White" HeightRequest="50" CornerRadius="10" IsVisible="False"/>
+            </VerticalStackLayout>
+
+            <!-- ================= 盘点操作面板 ================= -->
+            <VerticalStackLayout x:Name="ScanPanel" Spacing="15" IsVisible="False">
+
+                <!-- 顶部区域切换与状态汇总 -->
+                <Grid ColumnDefinitions="Auto, *" ColumnSpacing="10" VerticalOptions="Center">
+                    <Label Text="区域选择:" VerticalOptions="Center" FontAttributes="Bold" FontSize="16"/>
+                    <Picker Grid.Column="1" x:Name="AreaPicker" Title="请选择区域" SelectedIndexChanged="OnAreaChanged" />
+                </Grid>
+
+                <!-- 开关：是否确认数量 -->
+                <HorizontalStackLayout HorizontalOptions="Center" Spacing="10">
+                    <Label Text="数量确认模式:" VerticalOptions="Center" FontSize="16"/>
+                    <Switch x:Name="ConfirmQuantitySwitch" IsToggled="True" Toggled="OnSwitchToggled"/>
+                </HorizontalStackLayout>
+
+                <!-- 扫描库位 -->
+                <Border Stroke="#ccc" Padding="10" StrokeShape="RoundRectangle 8">
+                    <VerticalStackLayout>
+                        <Label Text="当前步骤：扫描库位" x:Name="LocationStatusLabel" TextColor="#d9534f" FontAttributes="Bold"/>
+                        <Entry x:Name="LocationEntry" Placeholder="请扫描或输入库位，按回车确认" Completed="OnLocationCompleted" FontSize="18"/>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- 库位下的物料列表与批量操作区 -->
+                <VerticalStackLayout IsVisible="False" x:Name="LocationItemsArea" Spacing="10">
+                    <CollectionView x:Name="ScanItemList" HeightRequest="250" BackgroundColor="#f9f9f9">
+                        <CollectionView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="10, 5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <VerticalStackLayout Grid.Column="0">
+                                        <Label Text="{Binding MaterialCode}" FontAttributes="Bold" FontSize="14"/>
+                                        <Label Text="{Binding Description}" FontSize="12" TextColor="Gray"/>
+                                    </VerticalStackLayout>
+                                    <Label Grid.Column="1" Text="{Binding StateText}" TextColor="#28a745" VerticalOptions="Center" FontAttributes="Bold"/>
+                                </Grid>
+                            </DataTemplate>
+                        </CollectionView.ItemTemplate>
+                    </CollectionView>
+
+                    <!-- 批量确认按钮 -->
+                    <Button x:Name="BtnConfirmAll" Text="✔ 一键确认本库位所有未盘物料" Clicked="OnConfirmAllClicked" 
+                            BackgroundColor="#17a2b8" TextColor="White" CornerRadius="8" />
+                </VerticalStackLayout>
+
+                <!-- 扫描物料 -->
+                <Border Stroke="#ccc" Padding="10" StrokeShape="RoundRectangle 8" IsEnabled="False" x:Name="MaterialFrame">
+                    <VerticalStackLayout>
+                        <Label Text="当前步骤：扫描物料" x:Name="MaterialStatusLabel" TextColor="#666" FontAttributes="Bold"/>
+                        <Entry x:Name="MaterialEntry" Placeholder="等待库位确认..." Completed="OnMaterialCompleted" FontSize="18"/>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- 物料信息展示 -->
+                <Border Stroke="#0066cc" StrokeThickness="2" Padding="15" StrokeShape="RoundRectangle 10" x:Name="ItemInfoFrame" IsVisible="False">
+                    <VerticalStackLayout Spacing="8">
+                        <Label x:Name="ItemDescLabel" Text="物料描述" FontSize="20" FontAttributes="Bold" TextColor="#333"/>
+                        <Label x:Name="ItemCodeLabel" Text="编码: " FontSize="16" TextColor="#666"/>
+                        <Label x:Name="ItemQtyLabel" Text="系统数量: " FontSize="24" FontAttributes="Bold" TextColor="#0066cc"/>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- 操作按钮 (OK / NC) -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="15" x:Name="ActionGrid" IsVisible="False">
+                    <Button Grid.Column="0" x:Name="BtnOk" Text="🟢 OK (一致)" Clicked="OnOkClicked" 
+                            BackgroundColor="#28a745" TextColor="White" HeightRequest="60" FontSize="18" FontAttributes="Bold" CornerRadius="10"/>
+                    <Button Grid.Column="1" x:Name="BtnNc" Text="🔴 NC (不符)" Clicked="OnNcClicked" 
+                            BackgroundColor="#dc3545" TextColor="White" HeightRequest="60" FontSize="18" FontAttributes="Bold" CornerRadius="10"/>
+                </Grid>
+
+                <!-- 底部操作：暂停与返回 -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="15" Margin="0,20,0,0">
+                    <Button Grid.Column="0" x:Name="BtnSave" Text="💾 暂停并保存" Clicked="OnSaveClicked" BackgroundColor="#ffc107" TextColor="#333" CornerRadius="8"/>
+                    <Button Grid.Column="1" Text="⬅️ 返回网络面板" Clicked="OnExitScanClicked" BackgroundColor="#6c757d" TextColor="White" CornerRadius="8"/>
+                </Grid>
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

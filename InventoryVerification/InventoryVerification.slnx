@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="InventoryVerification.Shared/InventoryVerification.Shared.csproj" />
+  <Project Path="InventoryVerification/InventoryVerification.csproj" Id="b067046c-cb2d-4c64-8e52-2aeadfc743c3">
+    <Deploy Solution="Debug|*" />
+  </Project>
+</Solution>
