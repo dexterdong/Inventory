@@ -10,14 +10,14 @@ namespace InventoryVerification.Shared.Services;
 public class ExcelInventoryService
 {
     // ================= 真实列号配置区 =================
-    private const int ColLocation = 7;  // 库位 (G列)
-    private const int ColMaterial = 10; // 物料编码 (J列)
-    private const int ColDescription = 11; // 物料描述 (K列)
-    private const int ColQuantity = 23; // 数量 (W列)
-    private const int ColUnit = 24; // 单位 (X列)
+    private const int ColLocation = 7;  // G列
+    private const int ColMaterial = 10; // J列
+    private const int ColDescription = 11; // K列
+    private const int ColQuantity = 23; // W列 (数量)
+    private const int ColUnit = 24; // X列 (单位)
+    private const int ColPoNumber = 34; // AH列 (PO号)
     // ==================================================
 
-    /// <summary>读取整个 Excel 文件，返回多 Sheet 列表</summary>
     public List<InventorySheet> ReadAll(Stream excelStream)
     {
         var sheets = new List<InventorySheet>();
@@ -28,7 +28,6 @@ public class ExcelInventoryService
             var sheet = new InventorySheet { AreaName = ws.Name };
             int maxRow = ws.LastRowUsed()?.RowNumber() ?? 10;
 
-            // 1. 定位表头行（前10行找包含 Item 或 Location 的行）
             int headerRowIndex = 0;
             for (int i = 1; i <= Math.Min(10, maxRow); i++)
             {
@@ -44,15 +43,12 @@ public class ExcelInventoryService
 
             if (headerRowIndex == 0) continue;
 
-            // 2. 查找动态状态列
             var headers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var cell in ws.Row(headerRowIndex).CellsUsed())
                 headers[cell.GetString().Trim()] = cell.Address.ColumnNumber;
 
             int colState = FindCol(headers, "已确认", "Confirm Status");
-            int colActual = FindCol(headers, "实际数量", "Actual Quantity");
 
-            // 3. 遍历数据行
             string currentLoc = "";
             string currentMat = "";
 
@@ -61,7 +57,6 @@ public class ExcelInventoryService
                 var loc = row.Cell(ColLocation).GetString().Trim();
                 var mat = row.Cell(ColMaterial).GetString().Trim();
 
-                // 处理空白单元格向下继承（如一个库位跨越多个物料）
                 if (!string.IsNullOrEmpty(loc)) currentLoc = loc;
                 if (!string.IsNullOrEmpty(mat)) currentMat = mat;
 
@@ -76,24 +71,20 @@ public class ExcelInventoryService
                     MaterialCode = currentMat,
                     Description = row.Cell(ColDescription).GetString().Trim(),
                     Unit = row.Cell(ColUnit).GetString().Trim(),
-                    // 使用 decimal 支持小数
+                    PoNumber = row.Cell(ColPoNumber).GetString().Trim(),
                     ExpectedQuantity = decimal.TryParse(row.Cell(ColQuantity).GetString(), out var q) ? q : 0
                 };
 
-                // 如果原表里存在状态列（说明是断点续盘或二次导入）
                 if (colState > 0)
                 {
                     var s = row.Cell(colState).GetString().Trim().ToUpperInvariant();
                     item.State = s == "OK" ? ConfirmState.Ok : s == "NC" ? ConfirmState.NotOk : ConfirmState.NotScanned;
                 }
-                if (colActual > 0 && decimal.TryParse(row.Cell(colActual).GetString(), out var a))
-                    item.ActualQuantity = a;
 
                 sheet.Items.Add(item);
             }
 
-            if (sheet.Items.Any())
-                sheets.Add(sheet);
+            if (sheet.Items.Any()) sheets.Add(sheet);
         }
         return sheets;
     }
@@ -103,7 +94,7 @@ public class ExcelInventoryService
     {
         using var wb = new XLWorkbook(originalExcel);
 
-        // 规范化：去空格、转大写、去 "-" 以兼容条码扫码
+        // 规范化辅助函数：去空格、转大写、去除 "-"
         static string NormKey(string s) => (s ?? "").Trim().ToUpperInvariant().Replace("-", "");
 
         foreach (var sheetData in sheets)
@@ -121,11 +112,12 @@ public class ExcelInventoryService
             }
             if (headerRowIndex == 0) continue;
 
-            // 查找或追加状态列
+            // 查找表头
             var headers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var cell in ws.Row(headerRowIndex).CellsUsed())
                 headers[cell.GetString().Trim()] = cell.Address.ColumnNumber;
 
+            // 1. 确保有“已确认”列
             int colState = FindCol(headers, "已确认", "Confirm Status");
             if (colState < 0)
             {
@@ -133,6 +125,7 @@ public class ExcelInventoryService
                 ws.Cell(headerRowIndex, colState).Value = "已确认";
             }
 
+            // 2. 确保有“实际数量”列
             int colActual = FindCol(headers, "实际数量", "Actual Quantity");
             if (colActual < 0)
             {
@@ -140,7 +133,7 @@ public class ExcelInventoryService
                 ws.Cell(headerRowIndex, colActual).Value = "实际数量";
             }
 
-            // 建立内存快速索引
+            // 建立索引字典，方便快速匹配
             var lookup = sheetData.Items
                 .Where(i => i.State != ConfirmState.NotScanned || i.IsUnexpected)
                 .GroupBy(i => $"{NormKey(i.Location)}|{NormKey(i.MaterialCode)}")
@@ -149,7 +142,7 @@ public class ExcelInventoryService
             string currentLoc = "";
             string currentMat = "";
 
-            // 更新原表行
+            // 遍历原表行，更新状态和实际数量
             foreach (var row in ws.RowsUsed().Skip(headerRowIndex))
             {
                 var loc = row.Cell(ColLocation).GetString().Trim();
@@ -169,31 +162,30 @@ public class ExcelInventoryService
                 {
                     row.Cell(colState).Value = item.StateText;
 
+                    // 👇 新增：只在 NC 时写入实际数量 👇
                     if (item.State == ConfirmState.NotOk && item.ActualQuantity.HasValue)
+                    {
                         row.Cell(colActual).Value = item.ActualQuantity.Value;
-                    else if (item.IsUnexpected && item.ActualQuantity.HasValue)
-                        row.Cell(colActual).Value = item.ActualQuantity.Value;
+                    }
                 }
             }
 
             // 追加账外物料
-            var unexpectedItems = sheetData.Items
-                .Where(i => i.IsUnexpected && i.State != ConfirmState.NotScanned)
-                .ToList();
-
+            var unexpectedItems = sheetData.Items.Where(i => i.IsUnexpected && i.State != ConfirmState.NotScanned).ToList();
             if (unexpectedItems.Any())
             {
                 int nextRow = ws.LastRowUsed()!.RowNumber() + 1;
                 foreach (var item in unexpectedItems)
                 {
                     var row = ws.Row(nextRow);
-
                     row.Cell(ColLocation).Value = item.Location;
                     row.Cell(ColMaterial).Value = item.MaterialCode;
                     row.Cell(ColDescription).Value = item.Description;
+                    row.Cell(ColQuantity).Value = item.ActualQuantity ?? 0;
                     row.Cell(ColUnit).Value = item.Unit;
-                    row.Cell(ColQuantity).Value = item.ExpectedQuantity;
+                    row.Cell(ColPoNumber).Value = item.PoNumber;
 
+                    // 账外物料状态写“账外”，实际数量列也写上它的实际数量
                     row.Cell(colState).Value = "账外";
                     row.Cell(colActual).Value = item.ActualQuantity ?? 0;
 

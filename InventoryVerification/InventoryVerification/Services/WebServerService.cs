@@ -18,22 +18,38 @@ public class WebServerService
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
 
-    // 支持多 Sheet 的列表
     public List<InventorySheet> CurrentSheets { get; set; } = new();
-    public string TemplateFilePath { get; private set; } = "";
+    public string TemplateFilePath { get; set; } = "";
 
-    // 当电脑上传完文件时触发，通知界面更新
     public event Action<string>? OnFileUploaded;
 
     public void Start(int port = 8080)
     {
         _cts = new CancellationTokenSource();
         _listener = new HttpListener();
-        // 监听所有 IP 地址的 8080 端口
         _listener.Prefixes.Add($"http://*:{port}/");
         _listener.Start();
 
-        // 在后台线程中处理请求
+        // 启动服务时，如果内存为空，尝试从 MainPage 保存的公共文件加载上次的数据
+        string mainSavePath = Path.Combine(FileSystem.AppDataDirectory, "inventory_state.json");
+        if ((CurrentSheets == null || !CurrentSheets.Any()) && File.Exists(mainSavePath))
+        {
+            try
+            {
+                var json = File.ReadAllText(mainSavePath);
+                var savedSheets = System.Text.Json.JsonSerializer.Deserialize<List<InventorySheet>>(json);
+                if (savedSheets != null && savedSheets.Any())
+                {
+                    CurrentSheets = savedSheets;
+                }
+            }
+            catch { /* 忽略加载失败 */ }
+        }
+
+        // 恢复原始 Excel 模板
+        string savedTemplatePath = Path.Combine(FileSystem.AppDataDirectory, "template.xlsx");
+        if (File.Exists(savedTemplatePath)) TemplateFilePath = savedTemplatePath;
+
         Task.Run(() => ListenLoop(_cts.Token));
     }
 
@@ -53,10 +69,7 @@ public class WebServerService
                 var context = await _listener.GetContextAsync();
                 _ = Task.Run(() => HandleRequest(context), token);
             }
-            catch
-            {
-                // 忽略服务停止时的异常
-            }
+            catch { }
         }
     }
 
@@ -81,7 +94,6 @@ public class WebServerService
             {
                 if (req.HasEntityBody)
                 {
-                    // 使用 HttpMultipartParser 正确解析二进制流
                     var parser = await MultipartFormDataParser.ParseAsync(req.InputStream, req.ContentEncoding);
                     var file = parser.Files.FirstOrDefault();
 
@@ -95,14 +107,14 @@ public class WebServerService
 
                         var excelService = new ExcelInventoryService();
                         using var ms = new MemoryStream();
-                        using (var fs = File.OpenRead(TemplateFilePath))
-                        {
-                            fs.CopyTo(ms);
-                        }
+                        using (var fs = File.OpenRead(TemplateFilePath)) fs.CopyTo(ms);
                         ms.Position = 0;
 
-                        // 调用多 Sheet 读取方法
                         CurrentSheets = excelService.ReadAll(ms);
+
+                        // 删掉旧的进度文件，避免重启时加载了上一批的数据
+                        string mainSavePath = Path.Combine(FileSystem.AppDataDirectory, "inventory_state.json");
+                        if (File.Exists(mainSavePath)) { try { File.Delete(mainSavePath); } catch { } }
 
                         OnFileUploaded?.Invoke(file.FileName);
 
@@ -115,20 +127,17 @@ public class WebServerService
             // ================= 3. 下载盘点结果 =================
             else if (req.HttpMethod == "GET" && req.Url?.AbsolutePath == "/download")
             {
-                if (CurrentSheets == null || !CurrentSheets.Any() || string.IsNullOrEmpty(TemplateFilePath))
+                if (CurrentSheets == null || !CurrentSheets.Any() || string.IsNullOrEmpty(TemplateFilePath) || !File.Exists(TemplateFilePath))
                 {
-                    await SendResponse(res, "错误：手机端尚未导入盘点清单。", "/");
+                    await SendResponse(res, "错误：手机端尚未导入盘点清单，或文件已被清理。", "/");
                     return;
                 }
 
                 using var templateStream = File.OpenRead(TemplateFilePath);
                 using var outputStream = new MemoryStream();
-
-                // 调用多 Sheet 写回方法
                 new ExcelInventoryService().WriteAll(templateStream, outputStream, CurrentSheets);
 
                 byte[] fileBytes = outputStream.ToArray();
-
                 res.ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                 res.AddHeader("Content-Disposition", "attachment; filename=result.xlsx");
                 res.ContentLength64 = fileBytes.Length;
@@ -141,12 +150,7 @@ public class WebServerService
         }
         catch (Exception ex)
         {
-            // 如果出错，给浏览器返回一个错误提示
-            try
-            {
-                await SendResponse(res, $"处理请求时发生错误: {ex.Message}", "/");
-            }
-            catch { /* 忽略流已关闭的异常 */ }
+            try { await SendResponse(res, $"处理请求时发生错误: {ex.Message}", "/"); } catch { }
         }
         finally
         {
@@ -154,10 +158,8 @@ public class WebServerService
         }
     }
 
-    /// <summary>生成网页 HTML 代码</summary>
     private string GetHtmlPage()
     {
-        // 计算所有 Sheet 的总行数和已盘数量
         int totalCount = CurrentSheets?.Sum(s => s.TotalCount) ?? 0;
         int confirmedCount = CurrentSheets?.Sum(s => s.ConfirmedCount) ?? 0;
         int sheetCount = CurrentSheets?.Count ?? 0;
@@ -172,27 +174,20 @@ public class WebServerService
         <head>
             <meta charset='utf-8'>
             <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-            <title>简易盘库管理系统</title>
+            <title>简易盘库工作台</title>
             <style>
                 body {{ font-family: Arial, sans-serif; margin: 40px; text-align: center; background-color: #f4f7f6; }}
                 .card {{ background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); max-width: 500px; margin: 0 auto; }}
                 h2 {{ color: #333; }}
                 .status {{ margin: 20px 0; padding: 15px; background: #eef2f5; border-radius: 5px; font-weight: bold; color: #555; }}
-                
-                /* 统一按钮样式 */
                 .btn {{ background-color: #4CAF50; color: white; padding: 12px 24px; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; text-decoration: none; display: block; width: 80%; margin: 15px auto; box-sizing: border-box; }}
                 .btn:hover {{ background-color: #45a049; }}
                 .btn-download {{ background-color: #008CBA; }}
                 .btn-download:hover {{ background-color: #0073e6; }}
-                
-                /* 自定义文件上传区域的样式 */
                 .file-upload-wrapper {{ display: flex; flex-direction: column; align-items: center; justify-content: center; margin-bottom: 20px; }}
-                /* 隐藏原生丑陋的 input */
                 input[type='file'] {{ display: none; }}
-                /* 自定义的选择文件按钮 */
                 .custom-file-btn {{ background-color: #e0e0e0; color: #333; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 14px; font-weight: bold; border: 1px solid #ccc; margin-bottom: 10px; }}
                 .custom-file-btn:hover {{ background-color: #d0d0d0; }}
-                /* 文件名称显示 */
                 .file-name {{ font-size: 14px; color: #666; word-break: break-all; line-height: 1.5; padding: 0 10px; }}
             </style>
         </head>
@@ -202,39 +197,69 @@ public class WebServerService
                 <div class='status'>{status}</div>
                 
                 <h3>📤 上传盘点清单</h3>
-                <form action='/upload' method='post' enctype='multipart/form-data' id='uploadForm'>
+                <form action='/upload' method='post' enctype='multipart/form-data' id='uploadForm' onsubmit='handleUpload(event)'>
                     <div class='file-upload-wrapper'>
-                        <!-- 隐藏真正的 input，通过 label 触发 -->
                         <input type='file' name='file' id='fileInput' accept='.xlsx' required onchange='updateFileName()'>
                         <label for='fileInput' class='custom-file-btn'>选择文件</label>
                         <div class='file-name' id='fileName'>未选择文件</div>
                     </div>
-                    <button type='submit' class='btn'>上传 Excel</button>
+                    <button type='submit' id='submitBtn' class='btn'>上传 Excel</button>
                 </form>
                 
                 <hr style='margin: 30px 0; border: 0; border-top: 1px solid #ddd;'>
-
                 <h3>📥 下载盘点结果</h3>
-                <a href='/download' class='btn btn-download'>下载结果 Excel</a>
+                <a href='/download' id='downloadBtn' class='btn btn-download' onclick='handleDownload(event)'>下载结果 Excel</a>
             </div>
-
             <script>
-                // 选中文件后，把文件名显示在按钮下方并居中
                 function updateFileName() {{
                     var input = document.getElementById('fileInput');
                     var fileNameDiv = document.getElementById('fileName');
-                    if (input.files && input.files.length > 0) {{
-                        fileNameDiv.textContent = input.files[0].name;
-                    }} else {{
-                        fileNameDiv.textContent = '未选择文件';
+                    if (input.files && input.files.length > 0) {{ fileNameDiv.textContent = input.files[0].name; }} 
+                    else {{ fileNameDiv.textContent = '未选择文件'; }}
+                }}
+
+                // 防连点逻辑：上传
+                function handleUpload(event) {{
+                    var btn = document.getElementById('submitBtn');
+                    if (btn.disabled) {{
+                        event.preventDefault();
+                        return false;
                     }}
+                    btn.disabled = true;
+                    btn.style.backgroundColor = '#cccccc';
+                    btn.style.cursor = 'not-allowed';
+                    btn.textContent = '⏳ 正在上传，请稍候...';
+                    return true;
+                }}
+
+                // 防连点逻辑：下载
+                function handleDownload(event) {{
+                    var btn = document.getElementById('downloadBtn');
+                    
+                    if (btn.getAttribute('data-loading') === 'true') {{
+                        event.preventDefault();
+                        return false;
+                    }}
+                    
+                    btn.setAttribute('data-loading', 'true');
+                    btn.style.backgroundColor = '#cccccc';
+                    btn.style.cursor = 'not-allowed';
+                    btn.textContent = '⏳ 正在生成并下载...';
+                    
+                    setTimeout(function() {{
+                        btn.setAttribute('data-loading', 'false');
+                        btn.style.backgroundColor = '#008CBA';
+                        btn.style.cursor = 'pointer';
+                        btn.textContent = '下载结果 Excel';
+                    }}, 9000);
+                    
+                    return true;
                 }}
             </script>
         </body>
         </html>";
     }
 
-    /// <summary>向浏览器发送简单的弹窗 JS 响应</summary>
     private async Task SendResponse(HttpListenerResponse res, string message, string redirectUrl)
     {
         string html = $"<script>alert('{message}'); window.location.href='{redirectUrl}';</script>";
