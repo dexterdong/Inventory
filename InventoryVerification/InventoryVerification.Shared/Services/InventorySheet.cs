@@ -9,15 +9,17 @@ public class InventorySheet
     public string AreaName { get; set; } = "";
     public List<InventoryItem> Items { get; } = new();
 
-    // 终极清理：去除所有空白字符、特殊空格、非可见字符，并转大写、去 "-"
+    // 终极清理：去除所有空格、换行、回车、隐藏字符、制表符，以及 "-"
     private static string Norm(string s)
     {
         if (string.IsNullOrEmpty(s)) return "";
-        // 替换掉所有的空白字符（包括换行、制表符、半角/全角空格）
+
+        // 1. 替换掉所有空白字符
         var cleaned = System.Text.RegularExpressions.Regex.Replace(s, @"\s+", "");
-        // 去除 "-"
-        cleaned = cleaned.Replace("-", "");
-        return cleaned.ToUpperInvariant();
+        // 2. 去 "-" 并且转大写
+        cleaned = cleaned.Replace("-", "").ToUpperInvariant();
+
+        return cleaned;
     }
 
     public IReadOnlyList<InventoryItem> GetItemsByLocation(string location)

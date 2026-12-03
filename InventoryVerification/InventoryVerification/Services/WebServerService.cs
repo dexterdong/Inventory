@@ -18,7 +18,7 @@ public class WebServerService
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
 
-    // 改为支持多 Sheet 的列表
+    // 支持多 Sheet 的列表
     public List<InventorySheet> CurrentSheets { get; set; } = new();
     public string TemplateFilePath { get; private set; } = "";
 
@@ -101,7 +101,7 @@ public class WebServerService
                         }
                         ms.Position = 0;
 
-                        // 调用新的多 Sheet 读取方法
+                        // 调用多 Sheet 读取方法
                         CurrentSheets = excelService.ReadAll(ms);
 
                         OnFileUploaded?.Invoke(file.FileName);
@@ -124,7 +124,7 @@ public class WebServerService
                 using var templateStream = File.OpenRead(TemplateFilePath);
                 using var outputStream = new MemoryStream();
 
-                // 调用新的多 Sheet 写回方法
+                // 调用多 Sheet 写回方法
                 new ExcelInventoryService().WriteAll(templateStream, outputStream, CurrentSheets);
 
                 byte[] fileBytes = outputStream.ToArray();
@@ -178,11 +178,22 @@ public class WebServerService
                 .card {{ background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); max-width: 500px; margin: 0 auto; }}
                 h2 {{ color: #333; }}
                 .status {{ margin: 20px 0; padding: 15px; background: #eef2f5; border-radius: 5px; font-weight: bold; color: #555; }}
-                .btn {{ background-color: #4CAF50; color: white; padding: 12px 24px; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; text-decoration: none; display: inline-block; margin-top: 10px; }}
+                
+                /* 统一按钮样式 */
+                .btn {{ background-color: #4CAF50; color: white; padding: 12px 24px; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; text-decoration: none; display: block; width: 80%; margin: 15px auto; box-sizing: border-box; }}
                 .btn:hover {{ background-color: #45a049; }}
                 .btn-download {{ background-color: #008CBA; }}
                 .btn-download:hover {{ background-color: #0073e6; }}
-                input[type='file'] {{ margin: 10px 0; }}
+                
+                /* 自定义文件上传区域的样式 */
+                .file-upload-wrapper {{ display: flex; flex-direction: column; align-items: center; justify-content: center; margin-bottom: 20px; }}
+                /* 隐藏原生丑陋的 input */
+                input[type='file'] {{ display: none; }}
+                /* 自定义的选择文件按钮 */
+                .custom-file-btn {{ background-color: #e0e0e0; color: #333; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 14px; font-weight: bold; border: 1px solid #ccc; margin-bottom: 10px; }}
+                .custom-file-btn:hover {{ background-color: #d0d0d0; }}
+                /* 文件名称显示 */
+                .file-name {{ font-size: 14px; color: #666; word-break: break-all; line-height: 1.5; padding: 0 10px; }}
             </style>
         </head>
         <body>
@@ -191,8 +202,13 @@ public class WebServerService
                 <div class='status'>{status}</div>
                 
                 <h3>📤 上传盘点清单</h3>
-                <form action='/upload' method='post' enctype='multipart/form-data'>
-                    <input type='file' name='file' accept='.xlsx' required><br>
+                <form action='/upload' method='post' enctype='multipart/form-data' id='uploadForm'>
+                    <div class='file-upload-wrapper'>
+                        <!-- 隐藏真正的 input，通过 label 触发 -->
+                        <input type='file' name='file' id='fileInput' accept='.xlsx' required onchange='updateFileName()'>
+                        <label for='fileInput' class='custom-file-btn'>选择文件</label>
+                        <div class='file-name' id='fileName'>未选择文件</div>
+                    </div>
                     <button type='submit' class='btn'>上传 Excel</button>
                 </form>
                 
@@ -201,6 +217,19 @@ public class WebServerService
                 <h3>📥 下载盘点结果</h3>
                 <a href='/download' class='btn btn-download'>下载结果 Excel</a>
             </div>
+
+            <script>
+                // 选中文件后，把文件名显示在按钮下方并居中
+                function updateFileName() {{
+                    var input = document.getElementById('fileInput');
+                    var fileNameDiv = document.getElementById('fileName');
+                    if (input.files && input.files.length > 0) {{
+                        fileNameDiv.textContent = input.files[0].name;
+                    }} else {{
+                        fileNameDiv.textContent = '未选择文件';
+                    }}
+                }}
+            </script>
         </body>
         </html>";
     }

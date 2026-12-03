@@ -3,6 +3,8 @@ using System.Net.Sockets;
 using System.Text.Json;
 using InventoryVerification.Services;
 using InventoryVerification.Shared.Models;
+using CommunityToolkit.Maui.Alerts;
+using CommunityToolkit.Maui.Core;
 
 namespace InventoryVerification;
 
@@ -26,7 +28,7 @@ public partial class MainPage : ContentPage
         LoadSavedData(); // 启动时尝试加载暂停的数据
     }
 
-    // ================= 网络服务逻辑 =================
+    // ================= 1. 网络服务与文件接收逻辑 =================
     private void GetLocalIpAddress()
     {
         try
@@ -62,18 +64,16 @@ public partial class MainPage : ContentPage
             try
             {
                 _webServer = new WebServerService();
-                _webServer.OnFileUploaded += (fileName) =>
+                _webServer.OnFileUploaded += (info) =>
                 {
                     Dispatcher.Dispatch(() =>
                     {
-                        // 收到新文件，覆盖当前内存数据
                         _allSheets = _webServer.CurrentSheets;
                         UpdateSheetPicker();
                         UpdateStatus();
 
                         UploadPanel.IsVisible = true;
-                        int total = _allSheets.Sum(s => s.TotalCount);
-                        UploadInfoLabel.Text = $"✅ 已接收文件: {fileName}\n总数据: {total} 条";
+                        UploadInfoLabel.Text = $"✅ 已接收文件: {info}";
                         EnterScanBtn.IsVisible = true;
                     });
                 };
@@ -100,7 +100,7 @@ public partial class MainPage : ContentPage
         }
     }
 
-    // ================= 界面切换与初始化 =================
+    // ================= 2. 界面切换与初始化 =================
     private void OnEnterScanClicked(object? sender, EventArgs e)
     {
         ServerPanel.IsVisible = false;
@@ -148,18 +148,19 @@ public partial class MainPage : ContentPage
         LocationStatusLabel.TextColor = Color.FromArgb("#d9534f");
         LocationEntry.Placeholder = "请扫描或输入库位，按回车确认";
         LocationEntry.IsEnabled = true;
+        BtnChangeLocation.IsVisible = false;
 
         MaterialStatusLabel.Text = "当前步骤：扫描物料";
         MaterialStatusLabel.TextColor = Colors.Gray;
         MaterialEntry.Placeholder = "等待库位确认...";
         MaterialFrame.IsEnabled = false;
 
+        LocationItemsArea.IsVisible = false;
         ItemInfoFrame.IsVisible = false;
         ActionGrid.IsVisible = false;
-        ScanItemList.IsVisible = false;
     }
 
-    // ================= 扫码与切换库位逻辑 =================
+    // ================= 3. 扫码与切换库位逻辑 =================
 
     private async void OnLocationCompleted(object? sender, EventArgs e)
     {
@@ -198,7 +199,6 @@ public partial class MainPage : ContentPage
                 LocationEntry.Text = "";
                 return;
             }
-            // 账外库位可以继续，但列表为空
         }
 
         // 3. 锁定新库位，加载数据
@@ -206,10 +206,11 @@ public partial class MainPage : ContentPage
         LocationStatusLabel.Text = $"✅ 库位已锁定：{loc}";
         LocationStatusLabel.TextColor = Colors.Green;
         LocationEntry.IsEnabled = false;
+        BtnChangeLocation.IsVisible = true;
 
-        // 显示该库位下的所有物料
+        // 绑定并显示物料列表
         ScanItemList.ItemsSource = items;
-        ScanItemList.IsVisible = true;
+        LocationItemsArea.IsVisible = true;
 
         MaterialFrame.IsEnabled = true;
         MaterialEntry.Focus();
@@ -270,7 +271,7 @@ public partial class MainPage : ContentPage
 
         // 显示物料信息
         ItemDescLabel.Text = item.Description;
-        ItemCodeLabel.Text = $"编码: {item.MaterialCode} | 单位: {item.Unit} | PO: {item.PoNumber}";
+        ItemCodeLabel.Text = $"编码: {item.MaterialCode} | 单位: {item.Unit}";
         ItemQtyLabel.Text = item.IsUnexpected ? "系统数量: 0 (账外)" : $"系统数量: {item.ExpectedQuantity}";
 
         ItemInfoFrame.IsVisible = true;
@@ -284,18 +285,31 @@ public partial class MainPage : ContentPage
         }
     }
 
-    // ================= 确认操作逻辑 =================
+    // 点击切换库位
+    private void OnChangeLocationClicked(object? sender, EventArgs e)
+    {
+        _currentLocation = "";
+        LocationEntry.Text = "";
+        LocationEntry.IsEnabled = true;
+        LocationEntry.Focus();
 
-    // 浮动提示 (需在 XAML 或 NuGet 中实现，此处用自带的 DisplayAlertAsync 替代)
+        BtnChangeLocation.IsVisible = false;
+        LocationStatusLabel.Text = "当前步骤：扫描库位";
+        LocationStatusLabel.TextColor = Color.FromArgb("#d9534f");
+
+        MaterialFrame.IsEnabled = false;
+        LocationItemsArea.IsVisible = false;
+        ItemInfoFrame.IsVisible = false;
+        ActionGrid.IsVisible = false;
+    }
+
+    // ================= 4. 确认操作逻辑 =================
+
     private async Task ShowToast(string message)
     {
-        // 如果你后续引入了 CommunityToolkit.Maui，可以改为 Toast.Make(message).Show();
-        // 目前为了减少点击，我们使用无按钮的自动消失提示逻辑。
-        await MainThread.InvokeOnMainThreadAsync(async () =>
-        {
-            // 如果不需要强确认，可以用 DisplaySnackbar
-            await DisplayAlertAsync("提示", message, "OK");
-        });
+        // 使用 CommunityToolkit 提供的浮动消息
+        var toast = Toast.Make(message, ToastDuration.Short, 14);
+        await toast.Show();
     }
 
     private async void OnOkClicked(object? sender, EventArgs e)
@@ -304,31 +318,27 @@ public partial class MainPage : ContentPage
 
         if (!ConfirmQuantitySwitch.IsToggled)
         {
-            // 仅核对模式
             _currentItem.State = ConfirmState.Ok;
             if (!_currentItem.IsUnexpected) _currentItem.ActualQuantity = null;
             _currentItem.ScannedAt = DateTime.Now;
-
             await ShowToast("已确认该物料存在！");
-            MoveToNextMaterial();
         }
         else
         {
-            // 数量确认模式
             _currentItem.State = ConfirmState.Ok;
             _currentItem.ActualQuantity = _currentItem.ExpectedQuantity;
             _currentItem.ScannedAt = DateTime.Now;
-
             await ShowToast("盘点一致，已记录！");
-            MoveToNextMaterial();
         }
+
+        RefreshListAndStatus();
+        MoveToNextMaterial();
     }
 
     private async void OnNcClicked(object? sender, EventArgs e)
     {
         if (_currentItem == null) return;
 
-        // 输入实际数量 (小数支持)
         string result = await DisplayPromptAsync("数量不符",
             $"请输入物料 {_currentItem.MaterialCode} 的实际数量 (单位: {_currentItem.Unit})：",
             "确认", "取消",
@@ -342,6 +352,7 @@ public partial class MainPage : ContentPage
             _currentItem.ScannedAt = DateTime.Now;
 
             await ShowToast($"已记录差异：实际数量 {actualQty}");
+            RefreshListAndStatus();
             MoveToNextMaterial();
         }
     }
@@ -361,6 +372,7 @@ public partial class MainPage : ContentPage
             _currentItem.ScannedAt = DateTime.Now;
 
             await ShowToast($"已记录账外物料：实际数量 {qty}");
+            RefreshListAndStatus();
             MoveToNextMaterial();
         }
         else
@@ -384,7 +396,18 @@ public partial class MainPage : ContentPage
 
         ItemInfoFrame.IsVisible = false;
         ActionGrid.IsVisible = false;
+    }
 
+    // 刷新列表显示
+    private void RefreshListAndStatus()
+    {
+        // 强制刷新 CollectionView 的状态显示
+        if (_currentSheet != null)
+        {
+            var items = _currentSheet.GetItemsByLocation(_currentLocation);
+            ScanItemList.ItemsSource = null;
+            ScanItemList.ItemsSource = items;
+        }
         UpdateStatus();
     }
 
@@ -402,9 +425,8 @@ public partial class MainPage : ContentPage
         }
     }
 
-    // ================= 批量确认逻辑 =================
+    // ================= 5. 批量确认逻辑 =================
 
-    // 库位内所有物料一键全选/确认 (简略版，对应需求9)
     private async void OnConfirmAllClicked(object? sender, EventArgs e)
     {
         if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
@@ -431,11 +453,11 @@ public partial class MainPage : ContentPage
                 item.ScannedAt = DateTime.Now;
             }
             await ShowToast($"已批量确认 {unscanned.Count} 个物料");
-            UpdateStatus();
+            RefreshListAndStatus();
         }
     }
 
-    // ================= 数据持久化 =================
+    // ================= 6. 数据持久化 =================
 
     private void UpdateStatus()
     {
@@ -451,11 +473,9 @@ public partial class MainPage : ContentPage
         {
             if (_allSheets == null || !_allSheets.Any()) return;
 
-            // 序列化为 JSON 保存
             var json = JsonSerializer.Serialize(_allSheets);
             await File.WriteAllTextAsync(_savePath, json);
 
-            // 同时让 WebServer 更新内存里的数据，以便导出
             if (_webServer != null)
             {
                 _webServer.CurrentSheets = _allSheets;
@@ -487,7 +507,7 @@ public partial class MainPage : ContentPage
         }
         catch
         {
-            // 读取失败就忽略，等待用户重新上传
+            // 读取失败忽略
         }
     }
 }
