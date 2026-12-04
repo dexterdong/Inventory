@@ -19,6 +19,7 @@ public partial class MainPage : ContentPage
     private InventoryItem? _currentItem = null;
 
     private readonly string _savePath = Path.Combine(FileSystem.AppDataDirectory, "inventory_state.json");
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
 
     public MainPage()
     {
@@ -97,7 +98,7 @@ public partial class MainPage : ContentPage
                 _webServer = new WebServerService();
                 _webServer.OnFileUploaded += (info) =>
                 {
-                    Dispatcher.Dispatch(() =>
+                    Dispatcher.Dispatch(async () =>
                     {
                         _allSheets = _webServer.CurrentSheets;
                         _currentSheet = _allSheets.FirstOrDefault();
@@ -106,6 +107,7 @@ public partial class MainPage : ContentPage
                         UploadInfoLabel.Text = $"✅ 已接收文件: {info}";
                         EnterScanBtn.IsVisible = true;
                         ClearDataBtn.IsVisible = true;
+                        await SaveDataAsync();
                     });
                 };
 
@@ -384,7 +386,10 @@ public partial class MainPage : ContentPage
                     item.ScannedAt = DateTime.Now;
                 }
                 RefreshListAndStatus();
-                await ShowToast($"已标记 {unscannedCount} 个物料为缺失");
+                if (await SaveDataAsync())
+                {
+                    await ShowToast($"已标记 {unscannedCount} 个物料为缺失");
+                }
             }
         }
 
@@ -419,22 +424,27 @@ public partial class MainPage : ContentPage
     {
         if (_currentItem == null) return;
 
+        string successMessage;
         if (!ConfirmQuantitySwitch.IsToggled)
         {
             _currentItem.State = ConfirmState.Ok;
             if (!_currentItem.IsUnexpected) _currentItem.ActualQuantity = null;
             _currentItem.ScannedAt = DateTime.Now;
-            await ShowToast("已确认该物料存在！");
+            successMessage = "已确认该物料存在！";
         }
         else
         {
             _currentItem.State = ConfirmState.Ok;
             _currentItem.ActualQuantity = _currentItem.ExpectedQuantity;
             _currentItem.ScannedAt = DateTime.Now;
-            await ShowToast("盘点一致，已记录！");
+            successMessage = "盘点一致，已记录！";
         }
 
         RefreshListAndStatus();
+        if (await SaveDataAsync())
+        {
+            await ShowToast(successMessage);
+        }
         MoveToNextMaterial();
     }
 
@@ -471,8 +481,10 @@ public partial class MainPage : ContentPage
         item.ActualQuantity = actualQty;
         item.ScannedAt = DateTime.Now;
 
-        await ShowToast($"已记录差异：实际数量 {actualQty}");
         RefreshListAndStatus();
+        if (!await SaveDataAsync()) return false;
+
+        await ShowToast($"已记录差异：实际数量 {actualQty}");
         return true;
     }
 
@@ -509,8 +521,11 @@ public partial class MainPage : ContentPage
         _currentItem.PoNumber = poStr ?? "";
         _currentItem.ScannedAt = DateTime.Now;
 
-        await ShowToast($"已记录账外物料：{qty} {unitStr}");
         RefreshListAndStatus();
+        if (await SaveDataAsync())
+        {
+            await ShowToast($"已记录账外物料：{qty} {unitStr}");
+        }
         MoveToNextMaterial();
     }
 
@@ -621,8 +636,11 @@ public partial class MainPage : ContentPage
                 item.ActualQuantity = ConfirmQuantitySwitch.IsToggled ? item.ExpectedQuantity : null;
                 item.ScannedAt = DateTime.Now;
             }
-            await ShowToast($"已批量确认 {selectedItems.Count} 个物料");
             RefreshListAndStatus();
+            if (await SaveDataAsync())
+            {
+                await ShowToast($"已批量确认 {selectedItems.Count} 个物料");
+            }
         }
     }
 
@@ -638,25 +656,39 @@ public partial class MainPage : ContentPage
 
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
+        if (_allSheets.Count == 0) return;
+
+        if (await SaveDataAsync())
+        {
+            await ShowToast("✅ 进度已成功保存到手机！");
+        }
+    }
+
+    private async Task<bool> SaveDataAsync()
+    {
+        await _saveLock.WaitAsync();
         try
         {
-            if (_allSheets == null || !_allSheets.Any()) return;
-
-            // 1. 写入唯一的本地文件
             var json = JsonSerializer.Serialize(_allSheets);
-            await File.WriteAllTextAsync(_savePath, json);
+            var temporaryPath = _savePath + ".tmp";
+            await File.WriteAllTextAsync(temporaryPath, json);
+            File.Move(temporaryPath, _savePath, overwrite: true);
 
-            // 2. 强行覆盖 WebServer 内存里的数据，保证随时可以下载
             if (_webServer != null)
             {
                 _webServer.CurrentSheets = _allSheets;
             }
 
-            await ShowToast("✅ 进度已成功保存到手机！");
+            return true;
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("错误", $"保存失败: {ex.Message}", "确定");
+            await DisplayAlertAsync("保存失败", $"盘点数据未能写入本地: {ex.Message}", "确定");
+            return false;
+        }
+        finally
+        {
+            _saveLock.Release();
         }
     }
 

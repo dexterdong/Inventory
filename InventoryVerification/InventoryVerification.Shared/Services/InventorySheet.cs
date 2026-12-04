@@ -7,7 +7,7 @@ namespace InventoryVerification.Shared.Models;
 public class InventorySheet
 {
     public string AreaName { get; set; } = "";
-    public List<InventoryItem> Items { get; } = new();
+    public List<InventoryItem> Items { get; set; } = new();
 
     // 终极清理：去除所有空格、换行、回车、隐藏字符、制表符，以及 "-"
     private static string Norm(string s)
