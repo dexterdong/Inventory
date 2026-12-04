@@ -1,6 +1,8 @@
-﻿using System.Net.NetworkInformation;
+﻿using System.Globalization;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Windows.Input;
 using InventoryVerification.Services;
 using InventoryVerification.Shared.Models;
 using CommunityToolkit.Maui.Alerts;
@@ -19,8 +21,14 @@ public partial class MainPage : ContentPage
 
     private readonly string _savePath = Path.Combine(FileSystem.AppDataDirectory, "inventory_state.json");
 
+    public ICommand ItemLongPressCommand { get; }
+
     public MainPage()
     {
+        ItemLongPressCommand = new Command<InventoryItem>(async item =>
+        {
+            if (item != null) await UpdateNcQuantityAsync(item);
+        });
         InitializeComponent();
         GetLocalIpAddress();
         LoadSavedData();
@@ -152,6 +160,20 @@ public partial class MainPage : ContentPage
 
         if (confirm)
         {
+            string? password = await DisplayPromptAsync("密码确认",
+                "请输入密码:",
+                "确认", "取消",
+                maxLength: 4,
+                keyboard: Keyboard.Numeric);
+
+            if (password == null) return;
+
+            if (password != DateTime.Now.ToString("MMdd", CultureInfo.InvariantCulture))
+            {
+                await DisplayAlertAsync("密码错误", "请询问管理员获取正确密码", "确定");
+                return;
+            }
+
             try
             {
                 _allSheets.Clear();
@@ -418,24 +440,32 @@ public partial class MainPage : ContentPage
 
     private async void OnNcClicked(object? sender, EventArgs e)
     {
-        if (_currentItem == null) return;
-
-        string result = await DisplayPromptAsync("数量不符",
-            $"请输入物料 {_currentItem.MaterialCode} 的实际数量 (单位: {_currentItem.Unit})：",
-            "确认", "取消",
-            keyboard: Keyboard.Numeric,
-            initialValue: _currentItem.ExpectedQuantity.ToString());
-
-        if (!string.IsNullOrEmpty(result) && decimal.TryParse(result, out decimal actualQty))
+        if (_currentItem != null && await UpdateNcQuantityAsync(_currentItem))
         {
-            _currentItem.State = ConfirmState.NotOk;
-            _currentItem.ActualQuantity = actualQty;
-            _currentItem.ScannedAt = DateTime.Now;
-
-            await ShowToast($"已记录差异：实际数量 {actualQty}");
-            RefreshListAndStatus();
             MoveToNextMaterial();
         }
+    }
+
+    private async Task<bool> UpdateNcQuantityAsync(InventoryItem item)
+    {
+        string? result = await DisplayPromptAsync("数量不符",
+            $"请输入物料 {item.MaterialCode} 的实际数量 (单位: {item.Unit})：",
+            "确认", "取消",
+            keyboard: Keyboard.Numeric,
+            initialValue: item.ExpectedQuantity.ToString());
+
+        if (string.IsNullOrEmpty(result) || !decimal.TryParse(result, out decimal actualQty))
+        {
+            return false;
+        }
+
+        item.State = ConfirmState.NotOk;
+        item.ActualQuantity = actualQty;
+        item.ScannedAt = DateTime.Now;
+
+        await ShowToast($"已记录差异：实际数量 {actualQty}");
+        RefreshListAndStatus();
+        return true;
     }
 
     private async void ShowUnexpectedQuantityPrompt()
@@ -507,6 +537,30 @@ public partial class MainPage : ContentPage
             ScanItemList.ItemsSource = items;
         }
         UpdateStatus();
+    }
+
+    private void OnSelectAllItemsClicked(object? sender, EventArgs e)
+    {
+        UpdateLocationItemSelection(invertSelection: false);
+    }
+
+    private void OnInvertItemSelectionClicked(object? sender, EventArgs e)
+    {
+        UpdateLocationItemSelection(invertSelection: true);
+    }
+
+    private void UpdateLocationItemSelection(bool invertSelection)
+    {
+        if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
+
+        var items = _currentSheet.GetItemsByLocation(_currentLocation);
+        foreach (var item in items)
+        {
+            item.IsSelected = invertSelection ? !item.IsSelected : true;
+        }
+
+        ScanItemList.ItemsSource = null;
+        ScanItemList.ItemsSource = items;
     }
 
     private void OnSwitchToggled(object? sender, ToggledEventArgs e)
