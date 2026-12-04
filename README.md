@@ -1,2 +1,3 @@
 一个简易的可离线仓库盘点程序,基于安卓9.0带扫描头设备
-代码全是deepseek写的
+代码开始是deepseek写的
+后来又让GitHub Copilot来直接改了
