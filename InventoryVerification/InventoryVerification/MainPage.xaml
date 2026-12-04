@@ -2,6 +2,7 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="InventoryVerification.MainPage"
+             Loaded="OnPageLoaded"
              Shell.NavBarIsVisible="False">
 
     <ScrollView>
@@ -11,12 +12,7 @@
             <VerticalStackLayout x:Name="ServerPanel" Spacing="15" Margin="0,20,0,0">
                 <Label Text="盘库网络服务" FontSize="24" HorizontalOptions="Center" FontAttributes="Bold" TextColor="#333"/>
 
-                <Label x:Name="IpLabel" Text="正在获取局域网 IP..." FontSize="20" HorizontalOptions="Center" TextColor="#0066cc" FontAttributes="Bold">
-                    <Label.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="OnIpTapped" />
-                    </Label.GestureRecognizers>
-                </Label>
-                <Label Text="(点击上方网址可复制)" FontSize="12" TextColor="Gray" HorizontalOptions="Center" Margin="0,-10,0,0"/>
+                <Label x:Name="IpLabel" Text="正在获取局域网 IP..." FontSize="20" HorizontalOptions="Center" TextColor="#0066cc" FontAttributes="Bold"/>
 
                 <Button x:Name="StartBtn" Text="启动网络服务" Clicked="OnStartClicked" BackgroundColor="#28a745" TextColor="White" HeightRequest="50" CornerRadius="10"/>
 
@@ -81,17 +77,28 @@
                 <!-- 5. 库位下的物料清单区域 -->
                 <Border Stroke="#007bff" StrokeThickness="2" Padding="5" StrokeShape="RoundRectangle 8" IsVisible="False" x:Name="LocationItemsArea">
                     <VerticalStackLayout Spacing="5">
-                        <Label Text="📋 当前库位物料清单" FontAttributes="Bold" TextColor="#007bff" Margin="5,0,0,0"/>
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                            <Label Grid.Column="0" Text="📋 当前库位物料清单" FontAttributes="Bold" TextColor="#007bff" Margin="5,0,0,0" VerticalOptions="Center"/>
+                            <Button Grid.Column="1" Text="全选" Clicked="OnSelectAllItemsClicked" BackgroundColor="#007bff" TextColor="White" FontSize="12" Padding="10,4" CornerRadius="5"/>
+                            <Button Grid.Column="2" Text="反选" Clicked="OnInvertItemSelectionClicked" BackgroundColor="#6c757d" TextColor="White" FontSize="12" Padding="10,4" CornerRadius="5"/>
+                        </Grid>
 
                         <CollectionView x:Name="ScanItemList" HeightRequest="200">
                             <CollectionView.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid Padding="10, 6" ColumnDefinitions="*, Auto" BackgroundColor="#f8f9fa">
-                                        <VerticalStackLayout Grid.Column="0">
+                                    <Grid Padding="10, 6" ColumnDefinitions="Auto, *, Auto" BackgroundColor="#f8f9fa">
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalOptions="Center"/>
+                                        <VerticalStackLayout Grid.Column="1">
+                                            <VerticalStackLayout.GestureRecognizers>
+                                                <TapGestureRecognizer NumberOfTapsRequired="2" Tapped="OnItemDoubleTapped" />
+                                            </VerticalStackLayout.GestureRecognizers>
                                             <Label Text="{Binding MaterialCode}" FontAttributes="Bold" FontSize="15" TextColor="#333"/>
                                             <Label Text="{Binding Description}" FontSize="12" TextColor="#666" LineBreakMode="TailTruncation"/>
                                         </VerticalStackLayout>
-                                        <VerticalStackLayout Grid.Column="1" HorizontalOptions="End">
+                                        <VerticalStackLayout Grid.Column="2" HorizontalOptions="End">
+                                            <VerticalStackLayout.GestureRecognizers>
+                                                <TapGestureRecognizer NumberOfTapsRequired="2" Tapped="OnItemDoubleTapped" />
+                                            </VerticalStackLayout.GestureRecognizers>
                                             <Label Text="{Binding StateText}" FontAttributes="Bold" HorizontalTextAlignment="End">
                                                 <Label.Triggers>
                                                     <DataTrigger TargetType="Label" Binding="{Binding StateText}" Value="OK">
@@ -112,7 +119,7 @@
                             </CollectionView.ItemTemplate>
                         </CollectionView>
 
-                        <Button x:Name="BtnConfirmAll" Text="✔ 一键确认本库位所有未盘物料" Clicked="OnConfirmAllClicked" 
+                        <Button x:Name="BtnConfirmAll" Text="✔ 一键确认本库位所有已选中物料" Clicked="OnConfirmAllClicked" 
                                 BackgroundColor="#17a2b8" TextColor="White" CornerRadius="8" Margin="5"/>
                     </VerticalStackLayout>
                 </Border>

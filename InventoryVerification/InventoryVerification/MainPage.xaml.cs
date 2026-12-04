@@ -2,7 +2,6 @@
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
-using System.Windows.Input;
 using InventoryVerification.Services;
 using InventoryVerification.Shared.Models;
 using CommunityToolkit.Maui.Alerts;
@@ -21,45 +20,48 @@ public partial class MainPage : ContentPage
 
     private readonly string _savePath = Path.Combine(FileSystem.AppDataDirectory, "inventory_state.json");
 
-    public ICommand ItemLongPressCommand { get; }
-
     public MainPage()
     {
-        ItemLongPressCommand = new Command<InventoryItem>(async item =>
-        {
-            if (item != null) await UpdateNcQuantityAsync(item);
-        });
         InitializeComponent();
-        GetLocalIpAddress();
-        LoadSavedData();
-
-        // 硬件级禁用软键盘
-        LocationEntry.HandlerChanged += OnEntryHandlerChanged;
-        MaterialEntry.HandlerChanged += OnEntryHandlerChanged;
+        StartBtn.IsEnabled = false;
     }
 
-    private void OnEntryHandlerChanged(object? sender, EventArgs e)
+    private async void OnPageLoaded(object? sender, EventArgs e)
     {
-#if ANDROID
-        if (sender is Entry entry && entry.Handler?.PlatformView is Android.Widget.EditText editText)
+        Loaded -= OnPageLoaded;
+        StatusLabel.Text = "正在加载本地数据...";
+
+        var ipAddressTask = Task.Run(GetLocalIpAddress);
+        var savedSheetsTask = Task.Run(LoadSavedData);
+
+        IpLabel.Text = await ipAddressTask;
+
+        try
         {
-            editText.InputType = Android.Text.InputTypes.Null;
-            editText.SetCursorVisible(false);
+            _allSheets = await savedSheetsTask;
+            _currentSheet = _allSheets.FirstOrDefault();
+
+            if (_allSheets.Any())
+            {
+                EnterScanBtn.IsVisible = true;
+                ClearDataBtn.IsVisible = true;
+                UpdateStatus();
+            }
+            else
+            {
+                StatusLabel.Text = "服务未启动";
+            }
+
+            StartBtn.IsEnabled = true;
         }
-#endif
-    }
-
-    private async void OnIpTapped(object? sender, TappedEventArgs e)
-    {
-        if (IpLabel.Text != null && IpLabel.Text.StartsWith("http"))
+        catch (Exception ex)
         {
-            await Clipboard.Default.SetTextAsync(IpLabel.Text);
-            await ShowToast("网址已复制，请到电脑浏览器粘贴");
+            StatusLabel.Text = $"本地数据加载失败: {ex.Message}";
         }
     }
 
     // ================= 1. 网络服务逻辑 =================
-    private void GetLocalIpAddress()
+    private static string GetLocalIpAddress()
     {
         try
         {
@@ -75,15 +77,14 @@ public partial class MainPage : ContentPage
                 var ipv4Address = ipProperties.UnicastAddresses.FirstOrDefault(addr => addr.Address.AddressFamily == AddressFamily.InterNetwork);
                 if (ipv4Address != null)
                 {
-                    IpLabel.Text = $"http://{ipv4Address.Address}:8080";
-                    return;
+                    return $"http://{ipv4Address.Address}:8080";
                 }
             }
-            IpLabel.Text = "未连接到局域网，请检查 Wi-Fi";
+            return "未连接到局域网，请检查 Wi-Fi";
         }
         catch
         {
-            IpLabel.Text = "无法获取 IP 地址";
+            return "无法获取 IP 地址";
         }
     }
 
@@ -220,7 +221,6 @@ public partial class MainPage : ContentPage
         ServerPanel.IsVisible = false;
         ScanPanel.IsVisible = true;
 
-        if (_allSheets == null || !_allSheets.Any()) LoadSavedData();
         if (_allSheets.Any() && _currentSheet == null) _currentSheet = _allSheets.FirstOrDefault();
 
         ResetScanState();
@@ -446,6 +446,14 @@ public partial class MainPage : ContentPage
         }
     }
 
+    private async void OnItemDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is BindableObject { BindingContext: InventoryItem item })
+        {
+            await UpdateNcQuantityAsync(item);
+        }
+    }
+
     private async Task<bool> UpdateNcQuantityAsync(InventoryItem item)
     {
         string? result = await DisplayPromptAsync("数量不符",
@@ -591,28 +599,29 @@ public partial class MainPage : ContentPage
     {
         if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
 
-        var items = _currentSheet.GetItemsByLocation(_currentLocation);
-        var unscanned = items.Where(i => i.State == ConfirmState.NotScanned).ToList();
+        var selectedItems = _currentSheet.GetItemsByLocation(_currentLocation)
+            .Where(item => item.IsSelected)
+            .ToList();
 
-        if (!unscanned.Any())
+        if (!selectedItems.Any())
         {
-            await ShowToast("当前库位已全部盘点完毕！");
+            await ShowToast("请先选择要确认的物料");
             return;
         }
 
         bool confirm = await DisplayAlertAsync("一键确认",
-            $"确定要将库位 {_currentLocation} 下 {unscanned.Count} 个未盘物料全部标记为 OK 吗？",
-            "确定全盘", "取消");
+            $"确定要将库位 {_currentLocation} 下选中的 {selectedItems.Count} 个物料全部标记为 OK 吗？",
+            "确定", "取消");
 
         if (confirm)
         {
-            foreach (var item in unscanned)
+            foreach (var item in selectedItems)
             {
                 item.State = ConfirmState.Ok;
                 item.ActualQuantity = ConfirmQuantitySwitch.IsToggled ? item.ExpectedQuantity : null;
                 item.ScannedAt = DateTime.Now;
             }
-            await ShowToast($"已批量确认 {unscanned.Count} 个物料");
+            await ShowToast($"已批量确认 {selectedItems.Count} 个物料");
             RefreshListAndStatus();
         }
     }
@@ -651,24 +660,11 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private void LoadSavedData()
+    private List<InventorySheet> LoadSavedData()
     {
-        try
-        {
-            if (File.Exists(_savePath))
-            {
-                var json = File.ReadAllText(_savePath);
-                var savedSheets = JsonSerializer.Deserialize<List<InventorySheet>>(json);
-                if (savedSheets != null && savedSheets.Any())
-                {
-                    _allSheets = savedSheets;
-                    _currentSheet = _allSheets.FirstOrDefault();
-                    EnterScanBtn.IsVisible = true;
-                    ClearDataBtn.IsVisible = true;
-                    UpdateStatus();
-                }
-            }
-        }
-        catch { }
+        if (!File.Exists(_savePath)) return new List<InventorySheet>();
+
+        var json = File.ReadAllText(_savePath);
+        return JsonSerializer.Deserialize<List<InventorySheet>>(json) ?? new List<InventorySheet>();
     }
 }

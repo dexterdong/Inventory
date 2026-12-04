@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Text.Json.Serialization;
 
 namespace InventoryVerification.Shared.Models;
 
@@ -19,6 +20,9 @@ public class InventoryItem
     public ConfirmState State { get; set; } = ConfirmState.NotScanned;
     public DateTime? ScannedAt { get; set; }
     public bool IsUnexpected { get; set; } = false;
+
+    [JsonIgnore]
+    public bool IsSelected { get; set; }
 
     public string StateText => IsUnexpected ? "账外" : State switch
     {
