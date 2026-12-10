@@ -14,11 +14,18 @@ namespace InventoryVerification.WinUI
         /// Initializes the singleton application object.  This is the first line of authored code
         /// executed, and as such is the logical equivalent of main() or WinMain().
         /// </summary>
+        /// <summary>
+        /// 初始化 Windows 平台应用实例。
+        /// </summary>
         public App()
         {
             this.InitializeComponent();
         }
 
+        /// <summary>
+        /// 创建由共享 MAUI 程序入口配置的应用实例。
+        /// </summary>
+        /// <returns>已配置的 MAUI 应用。</returns>
         protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();
     }
 

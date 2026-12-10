@@ -23,6 +23,10 @@ public class WebServerService
 
     public event Action<string>? OnFileUploaded;
 
+    /// <summary>
+    /// 启动局域网 HTTP 服务并恢复已有盘点数据。
+    /// </summary>
+    /// <param name="port">监听的端口号。</param>
     public void Start(int port = 8080)
     {
         _cts = new CancellationTokenSource();
@@ -53,6 +57,9 @@ public class WebServerService
         Task.Run(() => ListenLoop(_cts.Token));
     }
 
+    /// <summary>
+    /// 停止 HTTP 服务并释放监听资源。
+    /// </summary>
     public void Stop()
     {
         _cts?.Cancel();
@@ -60,6 +67,10 @@ public class WebServerService
         _listener?.Close();
     }
 
+    /// <summary>
+    /// 持续接收 HTTP 请求并分派到请求处理方法。
+    /// </summary>
+    /// <param name="token">用于取消监听循环的取消令牌。</param>
     private async Task ListenLoop(CancellationToken token)
     {
         while (!token.IsCancellationRequested && _listener != null && _listener.IsListening)
@@ -73,6 +84,10 @@ public class WebServerService
         }
     }
 
+    /// <summary>
+    /// 处理单个 HTTP 请求，包括页面、上传和下载操作。
+    /// </summary>
+    /// <param name="context">当前 HTTP 请求上下文。</param>
     private async Task HandleRequest(HttpListenerContext context)
     {
         var req = context.Request;
@@ -158,6 +173,10 @@ public class WebServerService
         }
     }
 
+    /// <summary>
+    /// 生成盘点工作台首页 HTML 内容。
+    /// </summary>
+    /// <returns>包含状态、上传和下载入口的 HTML 页面。</returns>
     private string GetHtmlPage()
     {
         int totalCount = CurrentSheets?.Sum(s => s.TotalCount) ?? 0;
@@ -260,6 +279,12 @@ public class WebServerService
         </html>";
     }
 
+    /// <summary>
+    /// 向浏览器发送提示脚本并重定向到指定页面。
+    /// </summary>
+    /// <param name="res">当前 HTTP 响应。</param>
+    /// <param name="message">提示消息。</param>
+    /// <param name="redirectUrl">重定向地址。</param>
     private async Task SendResponse(HttpListenerResponse res, string message, string redirectUrl)
     {
         string html = $"<script>alert('{message}'); window.location.href='{redirectUrl}';</script>";

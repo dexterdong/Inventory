@@ -21,12 +21,18 @@ public partial class MainPage : ContentPage
     private readonly string _savePath = Path.Combine(FileSystem.AppDataDirectory, "inventory_state.json");
     private readonly SemaphoreSlim _saveLock = new(1, 1);
 
+    /// <summary>
+    /// 初始化主页面及初始控件状态。
+    /// </summary>
     public MainPage()
     {
         InitializeComponent();
         StartBtn.IsEnabled = false;
     }
 
+    /// <summary>
+    /// 页面加载完成时，加载本地盘点数据并更新界面。
+    /// </summary>
     private async void OnPageLoaded(object? sender, EventArgs e)
     {
         Loaded -= OnPageLoaded;
@@ -62,6 +68,10 @@ public partial class MainPage : ContentPage
     }
 
     // ================= 1. 网络服务逻辑 =================
+    /// <summary>
+    /// 获取当前设备的局域网 IPv4 地址及网络服务地址。
+    /// </summary>
+    /// <returns>可访问的 HTTP 服务地址；无法获取时返回提示文本。</returns>
     private static string GetLocalIpAddress()
     {
         try
@@ -89,6 +99,9 @@ public partial class MainPage : ContentPage
         }
     }
 
+    /// <summary>
+    /// 启动或停止局域网盘点服务。
+    /// </summary>
     private void OnStartClicked(object? sender, EventArgs e)
     {
         if (_webServer == null)
@@ -155,6 +168,9 @@ public partial class MainPage : ContentPage
     }
 
     // 👇 新增：清除数据逻辑 👇
+    /// <summary>
+    /// 清除本地盘点进度、模板和临时数据。
+    /// </summary>
     private async void OnClearDataClicked(object? sender, EventArgs e)
     {
         bool confirm = await DisplayAlertAsync("危险操作",
@@ -218,6 +234,9 @@ public partial class MainPage : ContentPage
     }
 
     // ================= 2. 界面切换与初始化 =================
+    /// <summary>
+    /// 切换到盘点扫描界面并重置扫描状态。
+    /// </summary>
     private void OnEnterScanClicked(object? sender, EventArgs e)
     {
         ServerPanel.IsVisible = false;
@@ -229,12 +248,18 @@ public partial class MainPage : ContentPage
         LocationEntry.Focus();
     }
 
+    /// <summary>
+    /// 切换到网络服务界面并退出盘点界面。
+    /// </summary>
     private void OnExitScanClicked(object? sender, EventArgs e)
     {
         ScanPanel.IsVisible = false;
         ServerPanel.IsVisible = true;
     }
 
+    /// <summary>
+    /// 重置库位、物料和操作界面的扫描状态。
+    /// </summary>
     private void ResetScanState()
     {
         _currentLocation = "";
@@ -261,6 +286,9 @@ public partial class MainPage : ContentPage
     // ================= 3. 扫码与切换库位逻辑 =================
 
     // 扫描库位完成 (回车触发)
+    /// <summary>
+    /// 处理库位扫描完成事件并锁定当前库位。
+    /// </summary>
     private async void OnLocationCompleted(object? sender, EventArgs e)
     {
         var loc = LocationEntry.Text?.Trim();
@@ -297,6 +325,9 @@ public partial class MainPage : ContentPage
         MaterialEntry.Focus();
     }
 
+    /// <summary>
+    /// 处理物料扫描完成事件并显示盘点操作。
+    /// </summary>
     private async void OnMaterialCompleted(object? sender, EventArgs e)
     {
         var matCode = MaterialEntry.Text?.Trim();
@@ -358,6 +389,9 @@ public partial class MainPage : ContentPage
         if (item.IsUnexpected) ShowUnexpectedQuantityPrompt();
     }
 
+    /// <summary>
+    /// 切换库位，并在必要时处理当前库位的未盘点物料。
+    /// </summary>
     private async void OnChangeLocationClicked(object? sender, EventArgs e)
     {
         if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
@@ -414,12 +448,19 @@ public partial class MainPage : ContentPage
 
     // ================= 4. 确认操作逻辑 =================
 
+    /// <summary>
+    /// 显示短时提示消息。
+    /// </summary>
+    /// <param name="message">要显示的提示内容。</param>
     private async Task ShowToast(string message)
     {
         var toast = Toast.Make(message, ToastDuration.Short, 14);
         await toast.Show();
     }
 
+    /// <summary>
+    /// 确认当前物料存在并保存盘点状态。
+    /// </summary>
     private async void OnOkClicked(object? sender, EventArgs e)
     {
         if (_currentItem == null) return;
@@ -448,6 +489,9 @@ public partial class MainPage : ContentPage
         MoveToNextMaterial();
     }
 
+    /// <summary>
+    /// 处理数量不符操作并记录实际数量。
+    /// </summary>
     private async void OnNcClicked(object? sender, EventArgs e)
     {
         if (_currentItem != null && await UpdateNcQuantityAsync(_currentItem))
@@ -456,6 +500,9 @@ public partial class MainPage : ContentPage
         }
     }
 
+    /// <summary>
+    /// 双击盘点列表项时处理数量不符操作。
+    /// </summary>
     private async void OnItemDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (sender is BindableObject { BindingContext: InventoryItem item })
@@ -464,6 +511,11 @@ public partial class MainPage : ContentPage
         }
     }
 
+    /// <summary>
+    /// 输入并保存指定物料的实际数量。
+    /// </summary>
+    /// <param name="item">需要更新数量的盘点物料。</param>
+    /// <returns>数量更新并保存成功时返回 true；否则返回 false。</returns>
     private async Task<bool> UpdateNcQuantityAsync(InventoryItem item)
     {
         string? result = await DisplayPromptAsync("数量不符",
@@ -488,6 +540,9 @@ public partial class MainPage : ContentPage
         return true;
     }
 
+    /// <summary>
+    /// 依次收集账外物料的数量、单位和 PO 号。
+    /// </summary>
     private async void ShowUnexpectedQuantityPrompt()
     {
         if (_currentItem == null) return;
@@ -529,6 +584,9 @@ public partial class MainPage : ContentPage
         MoveToNextMaterial();
     }
 
+    /// <summary>
+    /// 移除取消确认的账外物料并恢复下一个物料的扫描状态。
+    /// </summary>
     private void RemoveUnexpectedAndReset()
     {
         if (_currentItem != null && _currentItem.IsUnexpected)
@@ -540,6 +598,9 @@ public partial class MainPage : ContentPage
         MoveToNextMaterial();
     }
 
+    /// <summary>
+    /// 清除当前物料信息并准备扫描下一个物料。
+    /// </summary>
     private void MoveToNextMaterial()
     {
         _currentItem = null;
@@ -551,6 +612,9 @@ public partial class MainPage : ContentPage
         ActionGrid.IsVisible = false;
     }
 
+    /// <summary>
+    /// 刷新当前库位列表和盘点统计状态。
+    /// </summary>
     private void RefreshListAndStatus()
     {
         if (_currentSheet != null)
@@ -562,16 +626,26 @@ public partial class MainPage : ContentPage
         UpdateStatus();
     }
 
+    /// <summary>
+    /// 选中当前库位下的全部物料。
+    /// </summary>
     private void OnSelectAllItemsClicked(object? sender, EventArgs e)
     {
         UpdateLocationItemSelection(invertSelection: false);
     }
 
+    /// <summary>
+    /// 反转当前库位下物料的选择状态。
+    /// </summary>
     private void OnInvertItemSelectionClicked(object? sender, EventArgs e)
     {
         UpdateLocationItemSelection(invertSelection: true);
     }
 
+    /// <summary>
+    /// 更新当前库位物料的选择状态。
+    /// </summary>
+    /// <param name="invertSelection">是否反转现有选择状态；为 false 时全部选中。</param>
     private void UpdateLocationItemSelection(bool invertSelection)
     {
         if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
@@ -586,6 +660,9 @@ public partial class MainPage : ContentPage
         ScanItemList.ItemsSource = items;
     }
 
+    /// <summary>
+    /// 数量确认模式切换后更新操作按钮。
+    /// </summary>
     private void OnSwitchToggled(object? sender, ToggledEventArgs e)
     {
         if (e.Value)
@@ -599,6 +676,9 @@ public partial class MainPage : ContentPage
             BtnOk.Text = "✅ 确认有此物料";
         }
     }
+    /// <summary>
+    /// 打开系统设置并切换盘点确认模式。
+    /// </summary>
     private async void OnSettingsClicked(object? sender, EventArgs e)
     {
         string currentMode = ConfirmQuantitySwitch.IsToggled ? "关闭数量确认模式 (只确认有无)" : "开启数量确认模式 (需核对数量)";
@@ -610,6 +690,9 @@ public partial class MainPage : ContentPage
 
     // ================= 5. 批量确认逻辑 =================
 
+    /// <summary>
+    /// 将当前库位中选中的物料批量标记为确认存在。
+    /// </summary>
     private async void OnConfirmAllClicked(object? sender, EventArgs e)
     {
         if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
@@ -646,6 +729,9 @@ public partial class MainPage : ContentPage
 
     // ================= 6. 数据持久化 =================
 
+    /// <summary>
+    /// 更新界面上的区域、物料总数和已盘点数量。
+    /// </summary>
     private void UpdateStatus()
     {
         if (_currentSheet == null) return;
@@ -654,6 +740,9 @@ public partial class MainPage : ContentPage
         StatusLabel.Text = $"区域: {_currentSheet.AreaName} | 总计: {total} | 已盘: {confirmed}";
     }
 
+    /// <summary>
+    /// 手动保存所有盘点进度。
+    /// </summary>
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
         if (_allSheets.Count == 0) return;
@@ -664,6 +753,10 @@ public partial class MainPage : ContentPage
         }
     }
 
+    /// <summary>
+    /// 异步保存盘点数据，并同步更新网络服务中的数据。
+    /// </summary>
+    /// <returns>保存成功时返回 true；保存失败时返回 false。</returns>
     private async Task<bool> SaveDataAsync()
     {
         await _saveLock.WaitAsync();
@@ -692,6 +785,10 @@ public partial class MainPage : ContentPage
         }
     }
 
+    /// <summary>
+    /// 从本地 JSON 文件加载已保存的盘点数据。
+    /// </summary>
+    /// <returns>读取到的盘点工作表；文件不存在或内容为空时返回空列表。</returns>
     private List<InventorySheet> LoadSavedData()
     {
         if (!File.Exists(_savePath)) return new List<InventorySheet>();

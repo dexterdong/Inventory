@@ -18,6 +18,11 @@ public class ExcelInventoryService
     private const int ColPoNumber = 34; // AH列 (PO号)
     // ==================================================
 
+    /// <summary>
+    /// 从 Excel 流读取所有区域及盘点物料数据。
+    /// </summary>
+    /// <param name="excelStream">包含盘点清单的 Excel 文件流。</param>
+    /// <returns>读取到的盘点工作表列表。</returns>
     public List<InventorySheet> ReadAll(Stream excelStream)
     {
         var sheets = new List<InventorySheet>();
@@ -89,7 +94,12 @@ public class ExcelInventoryService
         return sheets;
     }
 
-    /// <summary>将盘点结果写回 Excel</summary>
+    /// <summary>
+    /// 将盘点结果写回 Excel，并追加账外物料。
+    /// </summary>
+    /// <param name="originalExcel">原始 Excel 模板流。</param>
+    /// <param name="outputExcel">写入盘点结果的输出流。</param>
+    /// <param name="sheets">包含盘点状态的区域工作表列表。</param>
     public void WriteAll(Stream originalExcel, Stream outputExcel, List<InventorySheet> sheets)
     {
         using var wb = new XLWorkbook(originalExcel);
@@ -197,6 +207,12 @@ public class ExcelInventoryService
         wb.SaveAs(outputExcel);
     }
 
+    /// <summary>
+    /// 根据多个候选名称查找 Excel 表头列号。
+    /// </summary>
+    /// <param name="headers">表头名称与列号的映射。</param>
+    /// <param name="keys">用于匹配的候选表头名称。</param>
+    /// <returns>匹配到的列号；未找到时返回 -1。</returns>
     private int FindCol(Dictionary<string, int> headers, params string[] keys)
     {
         foreach (var h in headers)

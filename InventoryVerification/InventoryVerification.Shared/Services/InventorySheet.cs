@@ -10,6 +10,11 @@ public class InventorySheet
     public List<InventoryItem> Items { get; set; } = new();
 
     // 终极清理：去除所有空格、换行、回车、隐藏字符、制表符，以及 "-"
+    /// <summary>
+    /// 清理库位或物料编码中的空白字符，并统一为用于匹配的格式。
+    /// </summary>
+    /// <param name="s">需要规范化的原始文本。</param>
+    /// <returns>规范化后的匹配文本。</returns>
     private static string Norm(string s)
     {
         if (string.IsNullOrEmpty(s)) return "";
@@ -22,12 +27,23 @@ public class InventorySheet
         return cleaned;
     }
 
+    /// <summary>
+    /// 获取指定库位下的全部盘点物料。
+    /// </summary>
+    /// <param name="location">要查询的库位。</param>
+    /// <returns>位于指定库位的物料列表。</returns>
     public IReadOnlyList<InventoryItem> GetItemsByLocation(string location)
     {
         var key = Norm(location);
         return Items.Where(i => Norm(i.Location) == key).ToList();
     }
 
+    /// <summary>
+    /// 在指定库位中查找物料编码匹配的盘点物料。
+    /// </summary>
+    /// <param name="location">物料所在库位。</param>
+    /// <param name="materialCode">要查找的物料编码。</param>
+    /// <returns>匹配的物料；未找到时返回 null。</returns>
     public InventoryItem? FindItem(string location, string materialCode)
     {
         var loc = Norm(location);
