@@ -1,5 +1,4 @@
-﻿using System.Globalization;
-using System.Net.NetworkInformation;
+﻿using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using InventoryVerification.Services;
@@ -20,19 +19,22 @@ public partial class MainPage : ContentPage
 
     private readonly string _savePath = Path.Combine(FileSystem.AppDataDirectory, "inventory_state.json");
     private readonly SemaphoreSlim _saveLock = new(1, 1);
+    private CancellationTokenSource? _autoSaveCancellation;
+    private long _dataVersion;
+    private long _lastSavedVersion;
 
-    /// <summary>
-    /// 初始化主页面及初始控件状态。
-    /// </summary>
+    private List<string> _unitList = new() { "kg", "L", "m", "m2", "pc", "pcs" };
+
     public MainPage()
     {
         InitializeComponent();
         StartBtn.IsEnabled = false;
+        LoadSettings();
+
+        LocationEntry.HandlerChanged += OnEntryHandlerChanged;
+        MaterialEntry.HandlerChanged += OnEntryHandlerChanged;
     }
 
-    /// <summary>
-    /// 页面加载完成时，加载本地盘点数据并更新界面。
-    /// </summary>
     private async void OnPageLoaded(object? sender, EventArgs e)
     {
         Loaded -= OnPageLoaded;
@@ -40,7 +42,6 @@ public partial class MainPage : ContentPage
 
         var ipAddressTask = Task.Run(GetLocalIpAddress);
         var savedSheetsTask = Task.Run(LoadSavedData);
-
         IpLabel.Text = await ipAddressTask;
 
         try
@@ -48,7 +49,7 @@ public partial class MainPage : ContentPage
             _allSheets = await savedSheetsTask;
             _currentSheet = _allSheets.FirstOrDefault();
 
-            if (_allSheets.Any())
+            if (_allSheets.Count > 0)
             {
                 EnterScanBtn.IsVisible = true;
                 ClearDataBtn.IsVisible = true;
@@ -58,20 +59,38 @@ public partial class MainPage : ContentPage
             {
                 StatusLabel.Text = "服务未启动";
             }
-
-            StartBtn.IsEnabled = true;
         }
         catch (Exception ex)
         {
             StatusLabel.Text = $"本地数据加载失败: {ex.Message}";
         }
+        finally
+        {
+            StartBtn.IsEnabled = true;
+        }
+    }
+
+    private void OnEntryHandlerChanged(object? sender, EventArgs e)
+    {
+#if ANDROID
+        if (sender is Entry entry && entry.Handler?.PlatformView is Android.Widget.EditText editText)
+        {
+            editText.InputType = Android.Text.InputTypes.Null;
+            editText.SetCursorVisible(false);
+        }
+#endif
+    }
+
+    private async void OnIpTapped(object? sender, TappedEventArgs e)
+    {
+        if (IpLabel.Text != null && IpLabel.Text.StartsWith("http"))
+        {
+            await Clipboard.Default.SetTextAsync(IpLabel.Text);
+            await ShowToast("网址已复制，请到电脑浏览器粘贴");
+        }
     }
 
     // ================= 1. 网络服务逻辑 =================
-    /// <summary>
-    /// 获取当前设备的局域网 IPv4 地址及网络服务地址。
-    /// </summary>
-    /// <returns>可访问的 HTTP 服务地址；无法获取时返回提示文本。</returns>
     private static string GetLocalIpAddress()
     {
         try
@@ -99,10 +118,7 @@ public partial class MainPage : ContentPage
         }
     }
 
-    /// <summary>
-    /// 启动或停止局域网盘点服务。
-    /// </summary>
-    private void OnStartClicked(object? sender, EventArgs e)
+    private async void OnStartClicked(object? sender, EventArgs e)
     {
         if (_webServer == null)
         {
@@ -111,42 +127,40 @@ public partial class MainPage : ContentPage
                 _webServer = new WebServerService();
                 _webServer.OnFileUploaded += (info) =>
                 {
-                    Dispatcher.Dispatch(async () =>
+                    Dispatcher.Dispatch(() =>
                     {
                         _allSheets = _webServer.CurrentSheets;
                         _currentSheet = _allSheets.FirstOrDefault();
                         UpdateStatus();
+
                         UploadPanel.IsVisible = true;
                         UploadInfoLabel.Text = $"✅ 已接收文件: {info}";
                         EnterScanBtn.IsVisible = true;
                         ClearDataBtn.IsVisible = true;
-                        await SaveDataAsync();
+                        ScheduleAutoSave();
                     });
                 };
 
+                _webServer.CurrentSheets = _allSheets;
+                string savedTemplatePath = Path.Combine(FileSystem.AppDataDirectory, "template.xlsx");
+                if (File.Exists(savedTemplatePath)) _webServer.TemplateFilePath = savedTemplatePath;
                 _webServer.Start(8080);
 
-                // 👇 核心：如果本地有数据，强行塞给刚启动的 WebServer，不让它去读旧内存 👇
-                if (_allSheets != null && _allSheets.Any())
-                {
-                    _webServer.CurrentSheets = _allSheets;
-                }
-
-                StartBtn.Text = "停止网络服务";
-                StartBtn.BackgroundColor = Colors.Red;
-                StatusLabel.Text = "服务运行中...";
-
-                // 刷新 UI
+                // 重启服务时恢复 UI 状态
                 if (_webServer.CurrentSheets != null && _webServer.CurrentSheets.Any())
                 {
                     _allSheets = _webServer.CurrentSheets;
                     _currentSheet = _allSheets.FirstOrDefault();
                     UpdateStatus();
                     UploadPanel.IsVisible = true;
-                    UploadInfoLabel.Text = $"✅ 已加载暂存的盘点数据";
+                    UploadInfoLabel.Text = $"✅ 已加载本地暂存的盘点数据";
                     EnterScanBtn.IsVisible = true;
                     ClearDataBtn.IsVisible = true;
                 }
+
+                StartBtn.Text = "停止网络服务";
+                StartBtn.BackgroundColor = Colors.Red;
+                StatusLabel.Text = "服务运行中...";
             }
             catch (Exception ex)
             {
@@ -155,8 +169,10 @@ public partial class MainPage : ContentPage
         }
         else
         {
-            // 👇 停止服务时，不做任何写文件的操作，防止覆盖刚存的盘点进度 👇
-            _webServer.Stop();
+            // 停止服务前保存最新状态，避免关闭前的扫描进度丢失。
+            await SaveDataAsync(showSuccess: false);
+
+            _webServer?.Stop();
             _webServer = null;
             StartBtn.Text = "启动网络服务";
             StartBtn.BackgroundColor = Color.FromArgb("#28a745");
@@ -167,40 +183,30 @@ public partial class MainPage : ContentPage
         }
     }
 
-    // 👇 新增：清除数据逻辑 👇
-    /// <summary>
-    /// 清除本地盘点进度、模板和临时数据。
-    /// </summary>
     private async void OnClearDataClicked(object? sender, EventArgs e)
     {
         bool confirm = await DisplayAlertAsync("危险操作",
             "确定要清除手机端的所有盘点数据吗？\n（此操作不可恢复，请确保结果已下载！）",
             "确定清除", "取消");
 
-        if (confirm)
+        if (!confirm) return;
+
+        try
         {
-            string? password = await DisplayPromptAsync("密码确认",
-                "请输入密码:",
-                "确认", "取消",
-                maxLength: 4,
-                keyboard: Keyboard.Numeric);
-
-            if (password == null) return;
-
-            if (password != DateTime.Now.ToString("MMdd", CultureInfo.InvariantCulture))
-            {
-                await DisplayAlertAsync("密码错误", "请询问管理员获取正确密码", "确定");
-                return;
-            }
-
+            var version = Interlocked.Increment(ref _dataVersion);
+            CancelPendingAutoSave();
+            await _saveLock.WaitAsync();
             try
             {
                 _allSheets.Clear();
                 _currentSheet = null;
                 _currentLocation = "";
                 _currentItem = null;
+                _lastSavedVersion = version;
 
                 if (File.Exists(_savePath)) File.Delete(_savePath);
+                string temporarySavePath = _savePath + ".tmp";
+                if (File.Exists(temporarySavePath)) File.Delete(temporarySavePath);
                 string templatePath = Path.Combine(FileSystem.AppDataDirectory, "template.xlsx");
                 if (File.Exists(templatePath)) File.Delete(templatePath);
 
@@ -208,9 +214,6 @@ public partial class MainPage : ContentPage
                 {
                     _webServer.CurrentSheets = new List<InventorySheet>();
                     _webServer.TemplateFilePath = "";
-
-                    string webSavePath = Path.Combine(FileSystem.AppDataDirectory, "web_inventory_state.json");
-                    if (File.Exists(webSavePath)) File.Delete(webSavePath);
                 }
 
                 UploadPanel.IsVisible = false;
@@ -223,43 +226,39 @@ public partial class MainPage : ContentPage
                     ScanPanel.IsVisible = false;
                     ServerPanel.IsVisible = true;
                 }
-
-                await ShowToast("✅ 所有盘点数据已彻底清除");
             }
-            catch (Exception ex)
+            finally
             {
-                await DisplayAlertAsync("错误", $"清除失败: {ex.Message}", "确定");
+                _saveLock.Release();
             }
+
+            await ShowToast("✅ 所有盘点数据已彻底清除");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("错误", $"清除失败: {ex.Message}", "确定");
         }
     }
 
     // ================= 2. 界面切换与初始化 =================
-    /// <summary>
-    /// 切换到盘点扫描界面并重置扫描状态。
-    /// </summary>
     private void OnEnterScanClicked(object? sender, EventArgs e)
     {
         ServerPanel.IsVisible = false;
         ScanPanel.IsVisible = true;
 
-        if (_allSheets.Any() && _currentSheet == null) _currentSheet = _allSheets.FirstOrDefault();
+        if (_allSheets.Count > 0 && _currentSheet == null)
+            _currentSheet = _allSheets.FirstOrDefault();
 
         ResetScanState();
         LocationEntry.Focus();
     }
 
-    /// <summary>
-    /// 切换到网络服务界面并退出盘点界面。
-    /// </summary>
     private void OnExitScanClicked(object? sender, EventArgs e)
     {
         ScanPanel.IsVisible = false;
         ServerPanel.IsVisible = true;
     }
 
-    /// <summary>
-    /// 重置库位、物料和操作界面的扫描状态。
-    /// </summary>
     private void ResetScanState()
     {
         _currentLocation = "";
@@ -285,16 +284,11 @@ public partial class MainPage : ContentPage
 
     // ================= 3. 扫码与切换库位逻辑 =================
 
-    // 扫描库位完成 (回车触发)
-    /// <summary>
-    /// 处理库位扫描完成事件并锁定当前库位。
-    /// </summary>
     private async void OnLocationCompleted(object? sender, EventArgs e)
     {
         var loc = LocationEntry.Text?.Trim();
         if (string.IsNullOrEmpty(loc) || _currentSheet == null) return;
 
-        // 1. 校验新库位是否存在
         var items = _currentSheet.GetItemsByLocation(loc);
         if (items == null || !items.Any())
         {
@@ -304,20 +298,17 @@ public partial class MainPage : ContentPage
 
             if (!isUnexpected)
             {
-                // 拒绝作为账外，清空输入框
                 LocationEntry.Text = "";
                 return;
             }
         }
 
-        // 2. 锁定库位，加载数据
         _currentLocation = loc;
         LocationStatusLabel.Text = $"✅ 库位已锁定：{loc}";
         LocationStatusLabel.TextColor = Colors.Green;
         LocationEntry.IsEnabled = false;
         BtnChangeLocation.IsVisible = true;
 
-        // 绑定并显示物料列表
         ScanItemList.ItemsSource = items;
         LocationItemsArea.IsVisible = true;
 
@@ -325,9 +316,6 @@ public partial class MainPage : ContentPage
         MaterialEntry.Focus();
     }
 
-    /// <summary>
-    /// 处理物料扫描完成事件并显示盘点操作。
-    /// </summary>
     private async void OnMaterialCompleted(object? sender, EventArgs e)
     {
         var matCode = MaterialEntry.Text?.Trim();
@@ -386,12 +374,9 @@ public partial class MainPage : ContentPage
         ActionGrid.IsVisible = true;
         MaterialEntry.IsEnabled = false;
 
-        if (item.IsUnexpected) ShowUnexpectedQuantityPrompt();
+        if (item.IsUnexpected) ShowUnexpectedPopup();
     }
 
-    /// <summary>
-    /// 切换库位，并在必要时处理当前库位的未盘点物料。
-    /// </summary>
     private async void OnChangeLocationClicked(object? sender, EventArgs e)
     {
         if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
@@ -406,11 +391,11 @@ public partial class MainPage : ContentPage
                 $"当前库位 {_currentLocation} 还有 {unscannedCount} 个物料未盘点！\n请选择如何处理这些物料：",
                 "取消切换",
                 "标记为缺失并切换",
-                Array.Empty<string>());
+                Array.Empty<string>()); // 👈 关键：防止新版MAUI抛出 Null 异常
 
             if (action == "取消切换" || string.IsNullOrEmpty(action))
             {
-                return; // 留在当前库位
+                return;
             }
             else if (action == "标记为缺失并切换")
             {
@@ -420,14 +405,11 @@ public partial class MainPage : ContentPage
                     item.ScannedAt = DateTime.Now;
                 }
                 RefreshListAndStatus();
-                if (await SaveDataAsync())
-                {
-                    await ShowToast($"已标记 {unscannedCount} 个物料为缺失");
-                }
+                ScheduleAutoSave();
+                await ShowToast($"已标记 {unscannedCount} 个物料为缺失");
             }
         }
 
-        // 执行切换：清空状态，解锁输入框
         _currentLocation = "";
         LocationEntry.Text = "";
         LocationEntry.IsEnabled = true;
@@ -448,50 +430,38 @@ public partial class MainPage : ContentPage
 
     // ================= 4. 确认操作逻辑 =================
 
-    /// <summary>
-    /// 显示短时提示消息。
-    /// </summary>
-    /// <param name="message">要显示的提示内容。</param>
     private async Task ShowToast(string message)
     {
         var toast = Toast.Make(message, ToastDuration.Short, 14);
         await toast.Show();
     }
 
-    /// <summary>
-    /// 确认当前物料存在并保存盘点状态。
-    /// </summary>
     private async void OnOkClicked(object? sender, EventArgs e)
     {
         if (_currentItem == null) return;
 
-        string successMessage;
+        string message;
         if (!ConfirmQuantitySwitch.IsToggled)
         {
             _currentItem.State = ConfirmState.Ok;
             if (!_currentItem.IsUnexpected) _currentItem.ActualQuantity = null;
             _currentItem.ScannedAt = DateTime.Now;
-            successMessage = "已确认该物料存在！";
+            message = "已确认该物料存在！";
         }
         else
         {
             _currentItem.State = ConfirmState.Ok;
             _currentItem.ActualQuantity = _currentItem.ExpectedQuantity;
             _currentItem.ScannedAt = DateTime.Now;
-            successMessage = "盘点一致，已记录！";
+            message = "盘点一致，已记录！";
         }
 
         RefreshListAndStatus();
-        if (await SaveDataAsync())
-        {
-            await ShowToast(successMessage);
-        }
+        ScheduleAutoSave();
+        await ShowToast(message);
         MoveToNextMaterial();
     }
 
-    /// <summary>
-    /// 处理数量不符操作并记录实际数量。
-    /// </summary>
     private async void OnNcClicked(object? sender, EventArgs e)
     {
         if (_currentItem != null && await UpdateNcQuantityAsync(_currentItem))
@@ -500,9 +470,6 @@ public partial class MainPage : ContentPage
         }
     }
 
-    /// <summary>
-    /// 双击盘点列表项时处理数量不符操作。
-    /// </summary>
     private async void OnItemDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (sender is BindableObject { BindingContext: InventoryItem item })
@@ -511,11 +478,6 @@ public partial class MainPage : ContentPage
         }
     }
 
-    /// <summary>
-    /// 输入并保存指定物料的实际数量。
-    /// </summary>
-    /// <param name="item">需要更新数量的盘点物料。</param>
-    /// <returns>数量更新并保存成功时返回 true；否则返回 false。</returns>
     private async Task<bool> UpdateNcQuantityAsync(InventoryItem item)
     {
         string? result = await DisplayPromptAsync("数量不符",
@@ -524,83 +486,18 @@ public partial class MainPage : ContentPage
             keyboard: Keyboard.Numeric,
             initialValue: item.ExpectedQuantity.ToString());
 
-        if (string.IsNullOrEmpty(result) || !decimal.TryParse(result, out decimal actualQty))
-        {
-            return false;
-        }
+        if (!decimal.TryParse(result, out decimal actualQty)) return false;
 
         item.State = ConfirmState.NotOk;
         item.ActualQuantity = actualQty;
         item.ScannedAt = DateTime.Now;
 
         RefreshListAndStatus();
-        if (!await SaveDataAsync()) return false;
-
+        ScheduleAutoSave();
         await ShowToast($"已记录差异：实际数量 {actualQty}");
         return true;
     }
 
-    /// <summary>
-    /// 依次收集账外物料的数量、单位和 PO 号。
-    /// </summary>
-    private async void ShowUnexpectedQuantityPrompt()
-    {
-        if (_currentItem == null) return;
-
-        string qtyStr = await DisplayPromptAsync("记录账外数量",
-            $"请输入物料 {_currentItem.MaterialCode} 的实际数量：",
-            "下一步", "取消",
-            keyboard: Keyboard.Numeric, initialValue: "1");
-
-        if (string.IsNullOrEmpty(qtyStr) || !decimal.TryParse(qtyStr, out decimal qty))
-        {
-            RemoveUnexpectedAndReset();
-            return;
-        }
-
-        string unitStr = await DisplayPromptAsync("记录账外单位",
-            $"请输入物料 {_currentItem.MaterialCode} 的单位 (如 pcs, m)：",
-            "下一步", "取消",
-            keyboard: Keyboard.Text, initialValue: "pcs");
-
-        if (string.IsNullOrEmpty(unitStr)) unitStr = "pcs";
-
-        string poStr = await DisplayPromptAsync("记录PO号 (选填)",
-            $"请输入物料 {_currentItem.MaterialCode} 的 PO 号：",
-            "确认", "跳过",
-            keyboard: Keyboard.Text, initialValue: "");
-
-        _currentItem.State = ConfirmState.NotOk;
-        _currentItem.ActualQuantity = qty;
-        _currentItem.Unit = unitStr;
-        _currentItem.PoNumber = poStr ?? "";
-        _currentItem.ScannedAt = DateTime.Now;
-
-        RefreshListAndStatus();
-        if (await SaveDataAsync())
-        {
-            await ShowToast($"已记录账外物料：{qty} {unitStr}");
-        }
-        MoveToNextMaterial();
-    }
-
-    /// <summary>
-    /// 移除取消确认的账外物料并恢复下一个物料的扫描状态。
-    /// </summary>
-    private void RemoveUnexpectedAndReset()
-    {
-        if (_currentItem != null && _currentItem.IsUnexpected)
-        {
-            _currentSheet?.Items.Remove(_currentItem);
-            ScanItemList.ItemsSource = null;
-            ScanItemList.ItemsSource = _currentSheet?.GetItemsByLocation(_currentLocation);
-        }
-        MoveToNextMaterial();
-    }
-
-    /// <summary>
-    /// 清除当前物料信息并准备扫描下一个物料。
-    /// </summary>
     private void MoveToNextMaterial()
     {
         _currentItem = null;
@@ -612,9 +509,6 @@ public partial class MainPage : ContentPage
         ActionGrid.IsVisible = false;
     }
 
-    /// <summary>
-    /// 刷新当前库位列表和盘点统计状态。
-    /// </summary>
     private void RefreshListAndStatus()
     {
         if (_currentSheet != null)
@@ -626,26 +520,16 @@ public partial class MainPage : ContentPage
         UpdateStatus();
     }
 
-    /// <summary>
-    /// 选中当前库位下的全部物料。
-    /// </summary>
     private void OnSelectAllItemsClicked(object? sender, EventArgs e)
     {
         UpdateLocationItemSelection(invertSelection: false);
     }
 
-    /// <summary>
-    /// 反转当前库位下物料的选择状态。
-    /// </summary>
     private void OnInvertItemSelectionClicked(object? sender, EventArgs e)
     {
         UpdateLocationItemSelection(invertSelection: true);
     }
 
-    /// <summary>
-    /// 更新当前库位物料的选择状态。
-    /// </summary>
-    /// <param name="invertSelection">是否反转现有选择状态；为 false 时全部选中。</param>
     private void UpdateLocationItemSelection(bool invertSelection)
     {
         if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
@@ -660,9 +544,6 @@ public partial class MainPage : ContentPage
         ScanItemList.ItemsSource = items;
     }
 
-    /// <summary>
-    /// 数量确认模式切换后更新操作按钮。
-    /// </summary>
     private void OnSwitchToggled(object? sender, ToggledEventArgs e)
     {
         if (e.Value)
@@ -676,23 +557,119 @@ public partial class MainPage : ContentPage
             BtnOk.Text = "✅ 确认有此物料";
         }
     }
-    /// <summary>
-    /// 打开系统设置并切换盘点确认模式。
-    /// </summary>
+
+    // ================= 5. 设置与单位配置逻辑 =================
+
+    private void LoadSettings()
+    {
+        var unitsStr = Preferences.Default.Get("UnitList", "kg,L,m,m2,pc,pcs");
+        _unitList = unitsStr.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(u => u.Trim()).ToList();
+    }
+
     private async void OnSettingsClicked(object? sender, EventArgs e)
     {
         string currentMode = ConfirmQuantitySwitch.IsToggled ? "关闭数量确认模式 (只确认有无)" : "开启数量确认模式 (需核对数量)";
-        string action = await DisplayActionSheetAsync("系统设置", "取消", null, currentMode);
 
-        if (action == "关闭数量确认模式 (只确认有无)") ConfirmQuantitySwitch.IsToggled = false;
-        else if (action == "开启数量确认模式 (需核对数量)") ConfirmQuantitySwitch.IsToggled = true;
+        string action = await DisplayActionSheetAsync("系统设置", "取消", null,
+            currentMode,
+            "⚙️ 配置单位选项",
+            "查看当前区域数据统计");
+
+        if (action == "⚙️ 配置单位选项")
+        {
+            string currentUnits = string.Join(",", _unitList);
+            string result = await DisplayPromptAsync("配置单位",
+                "请输入单位，用英文逗号隔开 (如: kg,L,m,pc)：",
+                "保存", "取消",
+                initialValue: currentUnits);
+
+            if (!string.IsNullOrEmpty(result))
+            {
+                _unitList = result.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(u => u.Trim()).ToList();
+                Preferences.Default.Set("UnitList", string.Join(",", _unitList));
+                await ShowToast("单位配置已更新！");
+            }
+        }
+        else if (action == "关闭数量确认模式 (只确认有无)")
+        {
+            ConfirmQuantitySwitch.IsToggled = false;
+        }
+        else if (action == "开启数量确认模式 (需核对数量)")
+        {
+            ConfirmQuantitySwitch.IsToggled = true;
+        }
+        else if (action == "查看当前区域数据统计")
+        {
+            if (_currentSheet == null) { await ShowToast("当前没有加载任何数据"); return; }
+            await DisplayAlertAsync("数据统计", $"区域: {_currentSheet.AreaName}\n\n物料总数: {_currentSheet.TotalCount}\n已盘点数: {_currentSheet.ConfirmedCount}\n未盘点数: {_currentSheet.TotalCount - _currentSheet.ConfirmedCount}", "确定");
+        }
     }
 
-    // ================= 5. 批量确认逻辑 =================
+    // ================= 6. 账外弹窗逻辑 =================
 
-    /// <summary>
-    /// 将当前库位中选中的物料批量标记为确认存在。
-    /// </summary>
+    private void ShowUnexpectedPopup()
+    {
+        if (_currentItem == null) return;
+
+        PopMatCode.Text = _currentItem.MaterialCode;
+        PopQtyEntry.Text = "1";
+        PopPoEntry.Text = "";
+
+        PopUnitPicker.ItemsSource = _unitList;
+        PopUnitPicker.SelectedIndex = 0;
+
+        UnexpectedPopup.IsVisible = true;
+    }
+
+    private void OnPopupCancelClicked(object? sender, EventArgs e)
+    {
+        UnexpectedPopup.IsVisible = false;
+
+        // 用户取消输入，把刚才强行塞进清单的账外物料删掉
+        if (_currentItem != null && _currentItem.IsUnexpected)
+        {
+            _currentSheet?.Items.Remove(_currentItem);
+            ScanItemList.ItemsSource = null;
+            ScanItemList.ItemsSource = _currentSheet?.GetItemsByLocation(_currentLocation);
+        }
+        MoveToNextMaterial();
+    }
+
+    private async void OnPopupConfirmClicked(object? sender, EventArgs e)
+    {
+        if (_currentItem == null) return;
+
+        if (!decimal.TryParse(PopQtyEntry.Text, out decimal qty))
+        {
+            await ShowToast("请输入有效的数量！");
+            return;
+        }
+
+        string unitStr = PopUnitPicker.SelectedItem?.ToString() ?? "";
+        if (string.IsNullOrEmpty(unitStr))
+        {
+            await ShowToast("请选择单位！");
+            return;
+        }
+
+        string poStr = PopPoEntry.Text?.Trim() ?? "";
+
+        _currentItem.State = ConfirmState.NotOk;
+        _currentItem.ActualQuantity = qty;
+        _currentItem.Unit = unitStr;
+        _currentItem.PoNumber = poStr;
+        _currentItem.ScannedAt = DateTime.Now;
+
+        UnexpectedPopup.IsVisible = false;
+
+        RefreshListAndStatus();
+        ScheduleAutoSave();
+        await ShowToast($"已记录账外物料：{qty} {unitStr}");
+        MoveToNextMaterial();
+    }
+
+    // ================= 7. 批量确认与保存 =================
+
     private async void OnConfirmAllClicked(object? sender, EventArgs e)
     {
         if (_currentSheet == null || string.IsNullOrEmpty(_currentLocation)) return;
@@ -701,7 +678,7 @@ public partial class MainPage : ContentPage
             .Where(item => item.IsSelected)
             .ToList();
 
-        if (!selectedItems.Any())
+        if (selectedItems.Count == 0)
         {
             await ShowToast("请先选择要确认的物料");
             return;
@@ -720,18 +697,11 @@ public partial class MainPage : ContentPage
                 item.ScannedAt = DateTime.Now;
             }
             RefreshListAndStatus();
-            if (await SaveDataAsync())
-            {
-                await ShowToast($"已批量确认 {selectedItems.Count} 个物料");
-            }
+            ScheduleAutoSave();
+            await ShowToast($"已批量确认 {selectedItems.Count} 个物料");
         }
     }
 
-    // ================= 6. 数据持久化 =================
-
-    /// <summary>
-    /// 更新界面上的区域、物料总数和已盘点数量。
-    /// </summary>
     private void UpdateStatus()
     {
         if (_currentSheet == null) return;
@@ -740,38 +710,34 @@ public partial class MainPage : ContentPage
         StatusLabel.Text = $"区域: {_currentSheet.AreaName} | 总计: {total} | 已盘: {confirmed}";
     }
 
-    /// <summary>
-    /// 手动保存所有盘点进度。
-    /// </summary>
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
-        if (_allSheets.Count == 0) return;
-
-        if (await SaveDataAsync())
-        {
-            await ShowToast("✅ 进度已成功保存到手机！");
-        }
+        await SaveDataAsync();
     }
 
-    /// <summary>
-    /// 异步保存盘点数据，并同步更新网络服务中的数据。
-    /// </summary>
-    /// <returns>保存成功时返回 true；保存失败时返回 false。</returns>
-    private async Task<bool> SaveDataAsync()
+    private async Task<bool> SaveDataAsync(bool showSuccess = true)
     {
-        await _saveLock.WaitAsync();
+        if (_allSheets.Count == 0) return false;
+
         try
         {
-            var json = JsonSerializer.Serialize(_allSheets);
-            var temporaryPath = _savePath + ".tmp";
-            await File.WriteAllTextAsync(temporaryPath, json);
-            File.Move(temporaryPath, _savePath, overwrite: true);
-
-            if (_webServer != null)
+            var saved = false;
+            while (_allSheets.Count > 0)
             {
-                _webServer.CurrentSheets = _allSheets;
+                var version = Interlocked.Read(ref _dataVersion);
+                var snapshot = CreateDataSnapshot(_allSheets);
+                if (await PersistDataAsync(snapshot, version, CancellationToken.None))
+                {
+                    saved = true;
+                    break;
+                }
             }
 
+            if (!saved) return false;
+            if (showSuccess)
+            {
+                await ShowToast("✅ 进度已成功保存到手机！");
+            }
             return true;
         }
         catch (Exception ex)
@@ -779,16 +745,120 @@ public partial class MainPage : ContentPage
             await DisplayAlertAsync("保存失败", $"盘点数据未能写入本地: {ex.Message}", "确定");
             return false;
         }
+    }
+
+    private void ScheduleAutoSave()
+    {
+        if (_allSheets.Count == 0) return;
+
+        Interlocked.Increment(ref _dataVersion);
+        if (_autoSaveCancellation != null) return;
+
+        var cancellation = new CancellationTokenSource();
+        _autoSaveCancellation = cancellation;
+        _ = SavePendingChangesAsync(cancellation);
+    }
+
+    private async Task SavePendingChangesAsync(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), cancellation.Token);
+                var version = Interlocked.Read(ref _dataVersion);
+                var snapshot = CreateDataSnapshot(_allSheets);
+                await PersistDataAsync(snapshot, version, cancellation.Token);
+
+                if (version == Interlocked.Read(ref _dataVersion)) return;
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("自动保存失败", $"盘点数据未能写入本地: {ex.Message}", "确定");
+        }
+        finally
+        {
+            if (ReferenceEquals(_autoSaveCancellation, cancellation))
+            {
+                _autoSaveCancellation = null;
+            }
+            cancellation.Dispose();
+        }
+    }
+
+    private void CancelPendingAutoSave()
+    {
+        var cancellation = _autoSaveCancellation;
+        _autoSaveCancellation = null;
+        if (cancellation == null) return;
+
+        try
+        {
+            cancellation.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task<bool> PersistDataAsync(List<InventorySheet> sheets, long version, CancellationToken cancellationToken)
+    {
+        await _saveLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (version < _lastSavedVersion) return true;
+            if (version < Interlocked.Read(ref _dataVersion)) return false;
+
+            var json = await Task.Run(() => JsonSerializer.Serialize(sheets), cancellationToken);
+            if (version < Interlocked.Read(ref _dataVersion)) return false;
+
+            var temporaryPath = _savePath + ".tmp";
+            await File.WriteAllTextAsync(temporaryPath, json, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (version < Interlocked.Read(ref _dataVersion)) return false;
+
+            File.Move(temporaryPath, _savePath, overwrite: true);
+
+            _lastSavedVersion = version;
+            if (_webServer != null)
+            {
+                _webServer.CurrentSheets = sheets;
+            }
+            return true;
+        }
         finally
         {
             _saveLock.Release();
         }
     }
 
-    /// <summary>
-    /// 从本地 JSON 文件加载已保存的盘点数据。
-    /// </summary>
-    /// <returns>读取到的盘点工作表；文件不存在或内容为空时返回空列表。</returns>
+    private static List<InventorySheet> CreateDataSnapshot(IEnumerable<InventorySheet> sheets)
+    {
+        return sheets.Select(sheet => new InventorySheet
+        {
+            AreaName = sheet.AreaName,
+            Items = sheet.Items.Select(item => new InventoryItem
+            {
+                Area = item.Area,
+                Location = item.Location,
+                MaterialCode = item.MaterialCode,
+                Description = item.Description,
+                Unit = item.Unit,
+                PoNumber = item.PoNumber,
+                ExpectedQuantity = item.ExpectedQuantity,
+                ActualQuantity = item.ActualQuantity,
+                State = item.State,
+                ScannedAt = item.ScannedAt,
+                IsUnexpected = item.IsUnexpected,
+                IsSelected = item.IsSelected
+            }).ToList()
+        }).ToList();
+    }
+
     private List<InventorySheet> LoadSavedData()
     {
         if (!File.Exists(_savePath)) return new List<InventorySheet>();

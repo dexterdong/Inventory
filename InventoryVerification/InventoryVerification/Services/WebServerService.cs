@@ -1,15 +1,8 @@
-﻿using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Net;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using HttpMultipartParser;
+﻿using HttpMultipartParser;
 using InventoryVerification.Shared.Models;
 using InventoryVerification.Shared.Services;
-using Microsoft.Maui.Storage;
+using System.Net;
+using System.Text;
 
 namespace InventoryVerification.Services;
 
@@ -17,16 +10,13 @@ public class WebServerService
 {
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
+    private readonly SemaphoreSlim _requestSemaphore = new(2, 2);
 
     public List<InventorySheet> CurrentSheets { get; set; } = new();
     public string TemplateFilePath { get; set; } = "";
 
     public event Action<string>? OnFileUploaded;
 
-    /// <summary>
-    /// 启动局域网 HTTP 服务并恢复已有盘点数据。
-    /// </summary>
-    /// <param name="port">监听的端口号。</param>
     public void Start(int port = 8080)
     {
         _cts = new CancellationTokenSource();
@@ -57,9 +47,6 @@ public class WebServerService
         Task.Run(() => ListenLoop(_cts.Token));
     }
 
-    /// <summary>
-    /// 停止 HTTP 服务并释放监听资源。
-    /// </summary>
     public void Stop()
     {
         _cts?.Cancel();
@@ -67,27 +54,57 @@ public class WebServerService
         _listener?.Close();
     }
 
-    /// <summary>
-    /// 持续接收 HTTP 请求并分派到请求处理方法。
-    /// </summary>
-    /// <param name="token">用于取消监听循环的取消令牌。</param>
     private async Task ListenLoop(CancellationToken token)
     {
         while (!token.IsCancellationRequested && _listener != null && _listener.IsListening)
         {
+            bool requestPermitAcquired = false;
             try
             {
+                await _requestSemaphore.WaitAsync(token);
+                requestPermitAcquired = true;
                 var context = await _listener.GetContextAsync();
-                _ = Task.Run(() => HandleRequest(context), token);
+                requestPermitAcquired = false;
+                _ = HandleRequestWithPermitAsync(context);
             }
-            catch { }
+            catch (Exception) when (token.IsCancellationRequested || _listener?.IsListening != true)
+            {
+                if (requestPermitAcquired) _requestSemaphore.Release();
+                break;
+            }
+            catch (Exception ex)
+            {
+                if (requestPermitAcquired) _requestSemaphore.Release();
+                System.Diagnostics.Debug.WriteLine($"网络请求接收失败: {ex}");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
         }
     }
 
-    /// <summary>
-    /// 处理单个 HTTP 请求，包括页面、上传和下载操作。
-    /// </summary>
-    /// <param name="context">当前 HTTP 请求上下文。</param>
+    private async Task HandleRequestWithPermitAsync(HttpListenerContext context)
+    {
+        try
+        {
+            await HandleRequest(context);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"网络请求处理失败: {ex}");
+            context.Response.Abort();
+        }
+        finally
+        {
+            _requestSemaphore.Release();
+        }
+    }
+
     private async Task HandleRequest(HttpListenerContext context)
     {
         var req = context.Request;
@@ -104,7 +121,28 @@ public class WebServerService
                 res.ContentLength64 = buffer.Length;
                 await res.OutputStream.WriteAsync(buffer, 0, buffer.Length);
             }
-            // ================= 2. 上传 Excel 文件 =================
+            // ================= 2. 下载标准模板 =================
+            else if (req.HttpMethod == "GET" && req.Url?.AbsolutePath == "/template")
+            {
+                try
+                {
+                    // 从打包的 Resources/Raw 目录中读取 Template.xlsx
+                    using var stream = await FileSystem.OpenAppPackageFileAsync("Template.xlsx");
+                    using var ms = new MemoryStream();
+                    await stream.CopyToAsync(ms);
+                    byte[] fileBytes = ms.ToArray();
+
+                    res.ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                    res.AddHeader("Content-Disposition", "attachment; filename=Template.xlsx");
+                    res.ContentLength64 = fileBytes.Length;
+                    await res.OutputStream.WriteAsync(fileBytes, 0, fileBytes.Length);
+                }
+                catch (Exception ex)
+                {
+                    await SendResponse(res, $"读取模板失败: {ex.Message}", "/");
+                }
+            }
+            // ================= 3. 上传 Excel 文件 =================
             else if (req.HttpMethod == "POST" && req.Url?.AbsolutePath == "/upload")
             {
                 if (req.HasEntityBody)
@@ -120,7 +158,8 @@ public class WebServerService
                             file.Data.CopyTo(fileStream);
                         }
 
-                        var excelService = new ExcelInventoryService();
+                        // 使用新的标准模板服务
+                        var excelService = new ExcelTemplateService();
                         using var ms = new MemoryStream();
                         using (var fs = File.OpenRead(TemplateFilePath)) fs.CopyTo(ms);
                         ms.Position = 0;
@@ -139,7 +178,7 @@ public class WebServerService
                 }
                 await SendResponse(res, "上传失败，未找到文件。", "/");
             }
-            // ================= 3. 下载盘点结果 =================
+            // ================= 4. 下载盘点结果 =================
             else if (req.HttpMethod == "GET" && req.Url?.AbsolutePath == "/download")
             {
                 if (CurrentSheets == null || !CurrentSheets.Any() || string.IsNullOrEmpty(TemplateFilePath) || !File.Exists(TemplateFilePath))
@@ -150,7 +189,9 @@ public class WebServerService
 
                 using var templateStream = File.OpenRead(TemplateFilePath);
                 using var outputStream = new MemoryStream();
-                new ExcelInventoryService().WriteAll(templateStream, outputStream, CurrentSheets);
+
+                // 使用标准模板服务导出
+                new ExcelTemplateService().WriteAll(templateStream, outputStream, CurrentSheets);
 
                 byte[] fileBytes = outputStream.ToArray();
                 res.ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -173,10 +214,6 @@ public class WebServerService
         }
     }
 
-    /// <summary>
-    /// 生成盘点工作台首页 HTML 内容。
-    /// </summary>
-    /// <returns>包含状态、上传和下载入口的 HTML 页面。</returns>
     private string GetHtmlPage()
     {
         int totalCount = CurrentSheets?.Sum(s => s.TotalCount) ?? 0;
@@ -203,6 +240,8 @@ public class WebServerService
                 .btn:hover {{ background-color: #45a049; }}
                 .btn-download {{ background-color: #008CBA; }}
                 .btn-download:hover {{ background-color: #0073e6; }}
+                .btn-template {{ background-color: #17a2b8; }}
+                .btn-template:hover {{ background-color: #138496; }}
                 .file-upload-wrapper {{ display: flex; flex-direction: column; align-items: center; justify-content: center; margin-bottom: 20px; }}
                 input[type='file'] {{ display: none; }}
                 .custom-file-btn {{ background-color: #e0e0e0; color: #333; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 14px; font-weight: bold; border: 1px solid #ccc; margin-bottom: 10px; }}
@@ -215,6 +254,11 @@ public class WebServerService
                 <h2>📱 简易盘库工作台</h2>
                 <div class='status'>{status}</div>
                 
+                <h3>📄 模板下载</h3>
+                <a href='/template' class='btn btn-template' onclick='handleDownloadTemplate(event)'>下载空白模板 (Template.xlsx)</a>
+
+                <hr style='margin: 30px 0; border: 0; border-top: 1px solid #ddd;'>
+
                 <h3>📤 上传盘点清单</h3>
                 <form action='/upload' method='post' enctype='multipart/form-data' id='uploadForm' onsubmit='handleUpload(event)'>
                     <div class='file-upload-wrapper'>
@@ -237,13 +281,9 @@ public class WebServerService
                     else {{ fileNameDiv.textContent = '未选择文件'; }}
                 }}
 
-                // 防连点逻辑：上传
                 function handleUpload(event) {{
                     var btn = document.getElementById('submitBtn');
-                    if (btn.disabled) {{
-                        event.preventDefault();
-                        return false;
-                    }}
+                    if (btn.disabled) {{ event.preventDefault(); return false; }}
                     btn.disabled = true;
                     btn.style.backgroundColor = '#cccccc';
                     btn.style.cursor = 'not-allowed';
@@ -251,27 +291,36 @@ public class WebServerService
                     return true;
                 }}
 
-                // 防连点逻辑：下载
                 function handleDownload(event) {{
                     var btn = document.getElementById('downloadBtn');
-                    
-                    if (btn.getAttribute('data-loading') === 'true') {{
-                        event.preventDefault();
-                        return false;
-                    }}
-                    
+                    if (btn.getAttribute('data-loading') === 'true') {{ event.preventDefault(); return false; }}
                     btn.setAttribute('data-loading', 'true');
                     btn.style.backgroundColor = '#cccccc';
                     btn.style.cursor = 'not-allowed';
                     btn.textContent = '⏳ 正在生成并下载...';
-                    
                     setTimeout(function() {{
                         btn.setAttribute('data-loading', 'false');
                         btn.style.backgroundColor = '#008CBA';
                         btn.style.cursor = 'pointer';
                         btn.textContent = '下载结果 Excel';
-                    }}, 9000);
-                    
+                    }}, 3000);
+                    return true;
+                }}
+
+                function handleDownloadTemplate(event) {{
+                    var btn = event.target;
+                    if (btn.getAttribute('data-loading') === 'true') {{ event.preventDefault(); return false; }}
+                    btn.setAttribute('data-loading', 'true');
+                    btn.style.backgroundColor = '#cccccc';
+                    btn.style.cursor = 'not-allowed';
+                    var originalText = btn.textContent;
+                    btn.textContent = '⏳ 正在下载...';
+                    setTimeout(function() {{
+                        btn.setAttribute('data-loading', 'false');
+                        btn.style.backgroundColor = '#17a2b8';
+                        btn.style.cursor = 'pointer';
+                        btn.textContent = originalText;
+                    }}, 3000);
                     return true;
                 }}
             </script>
@@ -279,12 +328,6 @@ public class WebServerService
         </html>";
     }
 
-    /// <summary>
-    /// 向浏览器发送提示脚本并重定向到指定页面。
-    /// </summary>
-    /// <param name="res">当前 HTTP 响应。</param>
-    /// <param name="message">提示消息。</param>
-    /// <param name="redirectUrl">重定向地址。</param>
     private async Task SendResponse(HttpListenerResponse res, string message, string redirectUrl)
     {
         string html = $"<script>alert('{message}'); window.location.href='{redirectUrl}';</script>";
