@@ -113,10 +113,10 @@
                                                         <DataTrigger TargetType="Label" Binding="{Binding StateText}" Value="NC">
                                                             <Setter Property="TextColor" Value="#dc3545" />
                                                         </DataTrigger>
-                                                        <DataTrigger TargetType="Label" Binding="{Binding StateText}" Value="缺失">
+                                                        <DataTrigger TargetType="Label" Binding="{Binding StateText}" Value="盘亏">
                                                             <Setter Property="TextColor" Value="#ff9800" />
                                                         </DataTrigger>
-                                                        <DataTrigger TargetType="Label" Binding="{Binding StateText}" Value="账外">
+                                                        <DataTrigger TargetType="Label" Binding="{Binding StateText}" Value="盘盈">
                                                             <Setter Property="TextColor" Value="#ff9800" />
                                                         </DataTrigger>
                                                     </Label.Triggers>
@@ -143,13 +143,13 @@
             </VerticalStackLayout>
         </ScrollView>
 
-        <!-- ================= 账外物料自定义输入弹窗 ================= -->
+        <!-- ================= 盘盈物料自定义输入弹窗 ================= -->
         <Grid x:Name="UnexpectedPopup" IsVisible="False" BackgroundColor="#80000000"
               VerticalOptions="Fill" HorizontalOptions="Fill" ZIndex="10">
             <Border Stroke="#007bff" StrokeThickness="2" Padding="20" StrokeShape="RoundRectangle 10"
                     VerticalOptions="Center" HorizontalOptions="Center" WidthRequest="320" BackgroundColor="White">
                 <VerticalStackLayout Spacing="12">
-                    <Label Text="记录账外物料" FontSize="20" FontAttributes="Bold" HorizontalOptions="Center" TextColor="#333"/>
+                    <Label Text="记录盘盈物料" FontSize="20" FontAttributes="Bold" HorizontalOptions="Center" TextColor="#333"/>
 
                     <Label Text="物料编码:" FontSize="14" TextColor="Gray"/>
                     <Label x:Name="PopMatCode" Text="-" FontSize="16" FontAttributes="Bold" TextColor="#0066cc"/>

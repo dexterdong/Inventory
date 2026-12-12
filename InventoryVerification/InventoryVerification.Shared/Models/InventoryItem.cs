@@ -24,11 +24,11 @@ public class InventoryItem
     [JsonIgnore]
     public bool IsSelected { get; set; }
 
-    public string StateText => IsUnexpected ? "账外" : State switch
+    public string StateText => IsUnexpected ? "盘盈" : State switch
     {
         ConfirmState.Ok => "OK",
         ConfirmState.NotOk => "NC",
-        ConfirmState.Missing => "缺失", 
+        ConfirmState.Missing => "盘亏", 
         _ => ""
     };
 }

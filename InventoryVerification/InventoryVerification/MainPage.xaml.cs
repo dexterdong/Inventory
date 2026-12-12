@@ -23,7 +23,7 @@ public partial class MainPage : ContentPage
     private long _dataVersion;
     private long _lastSavedVersion;
 
-    private List<string> _unitList = new() { "kg", "L", "m", "m2", "pc", "pcs" };
+    private List<string> _unitList = new() { "pc", "pcs","kg", "L", "m", "m2" };
 
     public MainPage()
     {
@@ -293,7 +293,7 @@ public partial class MainPage : ContentPage
         if (items == null || !items.Any())
         {
             bool isUnexpected = await DisplayAlertAsync("未找到库位",
-                $"当前区域清单中没有库位：{loc}\n\n是否将此库位作为【账外区域】进行扫描？",
+                $"当前区域清单中没有库位：{loc}\n\n是否将此库位作为【盘盈区域】进行扫描？",
                 "是，开始扫描", "否，取消");
 
             if (!isUnexpected)
@@ -326,8 +326,8 @@ public partial class MainPage : ContentPage
         if (item == null)
         {
             bool isUnexpected = await DisplayAlertAsync("未找到物料",
-                $"库位 {_currentLocation} 的清单中没有物料：{matCode}\n\n是否作为【账外物料】进行记录？",
-                "是，记录账外", "否，取消");
+                $"库位 {_currentLocation} 的清单中没有物料：{matCode}\n\n是否作为【盘盈】进行记录？",
+                "是，记录盘盈", "否，取消");
 
             if (!isUnexpected)
             {
@@ -341,7 +341,7 @@ public partial class MainPage : ContentPage
                 Area = _currentSheet.AreaName,
                 Location = _currentLocation,
                 MaterialCode = matCode,
-                Description = "账外物料",
+                Description = "盘盈",
                 ExpectedQuantity = 0,
                 Unit = "",
                 IsUnexpected = true
@@ -368,7 +368,7 @@ public partial class MainPage : ContentPage
 
         ItemDescLabel.Text = item.Description;
         ItemCodeLabel.Text = $"编码: {item.MaterialCode} | 单位: {item.Unit}";
-        ItemQtyLabel.Text = item.IsUnexpected ? "系统数量: 0 (账外)" : $"系统数量: {item.ExpectedQuantity}";
+        ItemQtyLabel.Text = item.IsUnexpected ? "系统数量: 0 (盘盈)" : $"系统数量: {item.ExpectedQuantity}";
 
         ItemInfoFrame.IsVisible = true;
         ActionGrid.IsVisible = true;
@@ -390,14 +390,14 @@ public partial class MainPage : ContentPage
             string action = await DisplayActionSheetAsync(
                 $"当前库位 {_currentLocation} 还有 {unscannedCount} 个物料未盘点！\n请选择如何处理这些物料：",
                 "取消切换",
-                "标记为缺失并切换",
+                "标记为盘亏并切换",
                 Array.Empty<string>()); // 👈 关键：防止新版MAUI抛出 Null 异常
 
             if (action == "取消切换" || string.IsNullOrEmpty(action))
             {
                 return;
             }
-            else if (action == "标记为缺失并切换")
+            else if (action == "标记为盘亏并切换")
             {
                 foreach (var item in unscannedItems)
                 {
@@ -406,7 +406,7 @@ public partial class MainPage : ContentPage
                 }
                 RefreshListAndStatus();
                 ScheduleAutoSave();
-                await ShowToast($"已标记 {unscannedCount} 个物料为缺失");
+                await ShowToast($"已标记 {unscannedCount} 个物料为盘亏");
             }
         }
 
@@ -562,7 +562,7 @@ public partial class MainPage : ContentPage
 
     private void LoadSettings()
     {
-        var unitsStr = Preferences.Default.Get("UnitList", "kg,L,m,m2,pc,pcs");
+        var unitsStr = Preferences.Default.Get("UnitList", "pc,pcs,kg,L,m,m2");
         _unitList = unitsStr.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(u => u.Trim()).ToList();
     }
 
@@ -605,7 +605,7 @@ public partial class MainPage : ContentPage
         }
     }
 
-    // ================= 6. 账外弹窗逻辑 =================
+    // ================= 6. 盘盈弹窗逻辑 =================
 
     private void ShowUnexpectedPopup()
     {
@@ -625,7 +625,7 @@ public partial class MainPage : ContentPage
     {
         UnexpectedPopup.IsVisible = false;
 
-        // 用户取消输入，把刚才强行塞进清单的账外物料删掉
+        // 用户取消输入，把刚才强行塞进清单的盘盈物料删掉
         if (_currentItem != null && _currentItem.IsUnexpected)
         {
             _currentSheet?.Items.Remove(_currentItem);
@@ -664,7 +664,7 @@ public partial class MainPage : ContentPage
 
         RefreshListAndStatus();
         ScheduleAutoSave();
-        await ShowToast($"已记录账外物料：{qty} {unitStr}");
+        await ShowToast($"已记录盘盈物料：{qty} {unitStr}");
         MoveToNextMaterial();
     }
 

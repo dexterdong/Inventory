@@ -87,7 +87,7 @@ public class ExcelTemplateService
                     var s = row.Cell(colState).GetString().Trim().ToUpperInvariant();
                     item.State = s == "OK" ? ConfirmState.Ok :
                                  s == "NC" ? ConfirmState.NotOk :
-                                 s == "缺失" ? ConfirmState.Missing : ConfirmState.NotScanned;
+                                 s == "盘亏" ? ConfirmState.Missing : ConfirmState.NotScanned;
                 }
                 if (colActual > 0 && decimal.TryParse(row.Cell(colActual).GetString(), out var a))
                     item.ActualQuantity = a;
@@ -186,7 +186,7 @@ public class ExcelTemplateService
                 }
             }
 
-            // 追加账外物料
+            // 追加盘盈物料
             var unexpectedItems = sheetData.Items.Where(i => i.IsUnexpected && i.State != ConfirmState.NotScanned).ToList();
             if (unexpectedItems.Any())
             {
@@ -201,7 +201,7 @@ public class ExcelTemplateService
                     if (colQty > 0) row.Cell(colQty).Value = item.ActualQuantity ?? 0;
                     if (colUnit > 0) row.Cell(colUnit).Value = item.Unit;
 
-                    row.Cell(colState).Value = "账外";
+                    row.Cell(colState).Value = "盘盈";
                     row.Cell(colActual).Value = item.ActualQuantity ?? 0;
 
                     nextRow++;
