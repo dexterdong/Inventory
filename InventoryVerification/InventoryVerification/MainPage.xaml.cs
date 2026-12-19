@@ -387,11 +387,12 @@ public partial class MainPage : ContentPage
 
         if (unscannedCount > 0)
         {
+            const string keepUnscannedAction = "我扫错库位了";
             string action = await DisplayActionSheetAsync(
                 $"当前库位 {_currentLocation} 还有 {unscannedCount} 个物料未盘点！\n请选择如何处理这些物料：",
                 "取消切换",
                 "标记为盘亏并切换",
-                Array.Empty<string>()); // 👈 关键：防止新版MAUI抛出 Null 异常
+                keepUnscannedAction);
 
             if (action == "取消切换" || string.IsNullOrEmpty(action))
             {
@@ -407,6 +408,10 @@ public partial class MainPage : ContentPage
                 RefreshListAndStatus();
                 ScheduleAutoSave();
                 await ShowToast($"已标记 {unscannedCount} 个物料为盘亏");
+            }
+            else if (action != keepUnscannedAction)
+            {
+                return;
             }
         }
 
