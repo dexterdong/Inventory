@@ -35,7 +35,10 @@ public class InventorySheet
     public IReadOnlyList<InventoryItem> GetItemsByLocation(string location)
     {
         var key = Norm(location);
-        return Items.Where(i => Norm(i.Location) == key).ToList();
+        return Items
+            .Where(i => Norm(i.Location) == key)
+            .OrderBy(i => i.State == ConfirmState.NotScanned && !i.IsUnexpected ? 0 : 1)
+            .ToList();
     }
 
     /// <summary>
